@@ -104,7 +104,8 @@
     },
     "jimp": {
       "zod": "4.6.7"
-    }
+    },
+    "cross-spawn@7": "7.1.2"
   },
   "packageManager": "npm@11.20.0"
 }

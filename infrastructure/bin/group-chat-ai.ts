@@ -9,6 +9,21 @@ import { getConfigLoader } from './config-loader';
 
 const app = new cdk.App();
 
+// Fixed construct ID of the singleton Lambda that AwsCustomResource creates in the stack.
+// The L1 (latest runtime) finding is acknowledged on this construct only, not on the whole stack.
+const CUSTOM_RESOURCE_SINGLETON_ID = 'AWS679f53fac002430cb0da5b7982bd2287';
+function addCustomResourceRuntimeSuppression(stack: cdk.Stack): void {
+  const singleton = stack.node.tryFindChild(CUSTOM_RESOURCE_SINGLETON_ID);
+  if (singleton) {
+    addNagSuppressions(singleton, [
+      {
+        id: 'AwsSolutions-L1',
+        reason: 'CDK-managed Lambda functions use runtime versions managed by AWS CDK'
+      }
+    ]);
+  }
+}
+
 // Get environment configuration
 const account = process.env.CDK_DEFAULT_ACCOUNT;
 const region = process.env.CDK_DEFAULT_REGION || 'us-west-2';
@@ -84,6 +99,7 @@ if (shouldCreateEnvironment('dev')) {
       appliesTo: ['Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole']
     }
   ]);
+  addCustomResourceRuntimeSuppression(devBackendStack);
 
   addNagSuppressions(devFrontendStack, [
     {
@@ -143,6 +159,7 @@ if (shouldCreateEnvironment('staging')) {
       appliesTo: ['Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole']
     }
   ]);
+  addCustomResourceRuntimeSuppression(stagingBackendStack);
 
   addNagSuppressions(stagingFrontendStack, [
     {
@@ -202,6 +219,7 @@ if (shouldCreateEnvironment('prod')) {
       appliesTo: ['Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole']
     }
   ]);
+  addCustomResourceRuntimeSuppression(prodBackendStack);
 
   addNagSuppressions(prodFrontendStack, [
     {

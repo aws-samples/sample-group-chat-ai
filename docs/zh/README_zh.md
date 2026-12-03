@@ -166,7 +166,7 @@ group-chat-ai/
 
 系统通过可配置接口支持多个 LLM 提供商：
 
-- **OpenAI**（GPT-3.5/GPT-4）
+- **OpenAI**（GPT-6）
 - **Anthropic**（Claude）
 - **AWS Bedrock**（各种模型）
 - **Ollama**（本地模型）
@@ -174,7 +174,7 @@ group-chat-ai/
 通过环境变量配置：
 ```bash
 LLM_PROVIDER=openai
-LLM_MODEL=gpt-3.5-turbo
+LLM_MODEL=gpt-6.2-sol
 LLM_TEMPERATURE=0.7
 LLM_MAX_TOKENS=500
 ```

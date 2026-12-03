@@ -164,7 +164,7 @@ group-chat-ai/
 
 המערכת תומכת במספר ספקי LLM דרך ממשק הניתן להגדרה:
 
-- **OpenAI** (GPT-3.5/GPT-4)
+- **OpenAI** (GPT-6)
 - **Anthropic** (Claude)
 - **AWS Bedrock** (מודלים שונים)
 - **Ollama** (מודלים מקומיים)
@@ -172,7 +172,7 @@ group-chat-ai/
 הגדרה באמצעות משתני סביבה:
 ```bash
 LLM_PROVIDER=openai
-LLM_MODEL=gpt-3.5-turbo
+LLM_MODEL=gpt-6.2-sol
 LLM_TEMPERATURE=0.7
 LLM_MAX_TOKENS=500
 ```

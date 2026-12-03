@@ -164,7 +164,7 @@ group-chat-ai/
 
 시스템은 설정 가능한 인터페이스를 통해 여러 LLM 제공업체를 지원합니다:
 
-- **OpenAI** (GPT-3.5/GPT-4)
+- **OpenAI** (GPT-6)
 - **Anthropic** (Claude)
 - **AWS Bedrock** (다양한 모델)
 - **Ollama** (로컬 모델)
@@ -172,7 +172,7 @@ group-chat-ai/
 환경 변수를 통해 설정:
 ```bash
 LLM_PROVIDER=openai
-LLM_MODEL=gpt-3.5-turbo
+LLM_MODEL=gpt-6.2-sol
 LLM_TEMPERATURE=0.7
 LLM_MAX_TOKENS=500
 ```

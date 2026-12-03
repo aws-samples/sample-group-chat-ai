@@ -8,14 +8,19 @@
  * ValidationException. Matching works on bare Anthropic API names
  * (`claude-sonnet-5-5`), Bedrock model IDs (`anthropic.claude-haiku-5-5`) and
  * inference profile IDs (`us.anthropic.claude-sonnet-5-5`).
+ *
+ * OpenAI reasoning models (o-series and gpt-5 and later) reject `temperature`
+ * on Chat Completions unless reasoning is turned off, which GPT-6.2 Sol does
+ * not allow, so it is omitted for them too.
  */
+const OPENAI_REASONING_MODEL = /^(?:o\d|gpt-[5-9](?!\d))/;
 const CLAUDE_FAMILY_VERSION = /claude-(?:opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d+))?/;
 
 export function supportsSamplingParameters(modelId: string | undefined): boolean {
   if (!modelId) {
     return true;
   }
-  if (modelId.includes('claude-mythos-preview')) {
+  if (modelId.includes('claude-mythos-preview') || OPENAI_REASONING_MODEL.test(modelId)) {
     return false;
   }
 
@@ -46,6 +51,17 @@ export function temperatureFor(
     return {};
   }
   return { temperature };
+}
+
+/**
+ * `reasoning_effort` for OpenAI Chat Completions: `low` for reasoning models,
+ * nothing for the rest. Reasoning tokens count toward `max_completion_tokens`,
+ * so the default effort (`medium` on GPT-6.2 Sol) can use the whole token budget
+ * and leave the reply empty. GPT-6.2 Sol rejects `none`, and OpenAI's migration
+ * guide says to use `low` instead.
+ */
+export function reasoningEffortFor(modelId: string | undefined): { reasoning_effort?: 'low' } {
+  return modelId && OPENAI_REASONING_MODEL.test(modelId) ? { reasoning_effort: 'low' } : {};
 }
 
 const CLAUDE_5_FAMILY = /claude-(opus|sonnet|haiku)-5(?:-\d{1,2})?(?![0-9])/;

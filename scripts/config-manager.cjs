@@ -72,8 +72,8 @@ Examples:
   "routingModel": "amazon.nova-pro-v1:0"
   
   # OpenAI models
-  "personaModel": "gpt-4"
-  "routingModel": "gpt-3.5-turbo"
+  "personaModel": "gpt-6.2-sol"
+  "routingModel": "gpt-6-luna"
   
   # Mixed providers
   "llmProvider": "bedrock"
@@ -353,7 +353,7 @@ async function interactiveConfig() {
   console.log('Persona Model (for AI persona responses):');
   console.log('  Examples:');
   console.log('    - us.anthropic.claude-sonnet-5-5 (Bedrock Claude Sonnet 5.5)');
-  console.log('    - gpt-4 (OpenAI)');
+  console.log('    - gpt-6.2-sol (OpenAI)');
   console.log('    - claude-sonnet-5-5 (Anthropic Direct)');
   
   const currentPersonaModel = models.personaModel || 'us.anthropic.claude-sonnet-5-5';
@@ -370,7 +370,7 @@ async function interactiveConfig() {
   console.log('    - us.anthropic.claude-haiku-5-5 (Bedrock Claude Haiku 5.5)');
   console.log('    - openai.gpt-oss-120b-1:0 (Bedrock OpenAI)');
   console.log('    - amazon.nova-pro-v1:0 (Bedrock Nova Pro)');
-  console.log('  console.log('    - gpt-3.5-turbo (OpenAI)');
+  console.log('    - gpt-6-luna (OpenAI)');
   
   const currentRoutingModel = models.routingModel || 'us.anthropic.claude-haiku-5-5';
   const routingModel = await askQuestion(rl, `Enter routing model ID (${currentRoutingModel}): `);

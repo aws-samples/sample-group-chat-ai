@@ -15,7 +15,7 @@ import {
 } from '@group-chat-ai/shared';
 import { createLogger } from '../config/logger';
 import { ModelConfig } from '../config/ModelConfig';
-import { temperatureFor, thinkingOffFor } from '../config/modelCapabilities';
+import { reasoningEffortFor, temperatureFor, thinkingOffFor } from '../config/modelCapabilities';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
 import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
@@ -37,6 +37,32 @@ export function extractAnthropicText(message: Anthropic.Message): string {
 }
 
 const logger = createLogger();
+
+// Vision-capable OpenAI chat model for image attachments. gpt-4-vision-preview
+// was shut down on Dec 6, 2024. Override with OPENAI_VISION_MODEL, which is
+// read at call time because backend/.env loads after this module.
+const DEFAULT_OPENAI_VISION_MODEL = 'gpt-6.2-sol';
+
+/**
+ * The text of an OpenAI reply. An empty reply that stopped on `length` means a
+ * reasoning model spent its whole token budget thinking, so say that.
+ */
+function openAIContent(
+  completion: { choices: Array<{ message?: { content?: string | null }; finish_reason?: string }> },
+  label: string
+): string {
+  const choice = completion.choices[0];
+  const content = choice?.message?.content;
+  if (content) {
+    return content;
+  }
+  if (choice?.finish_reason === 'length') {
+    throw new Error(
+      `${label} returned no text because the max tokens limit was reached (reasoning tokens count toward it); raise LLM_MAX_TOKENS`
+    );
+  }
+  throw new Error(`No response received from ${label}`);
+}
 
 export class LLMService {
   private config: LLMConfig;
@@ -600,7 +626,7 @@ Please analyze this image in the context of your role and provide relevant feedb
   }
 
   private async callLLMWithVision(prompt: string, imageAttachment: ImageAttachment): Promise<string> {
-    // Only Bedrock Claude 4 Sonnet and OpenAI GPT-4V support vision
+    // Only Bedrock Claude and OpenAI vision-capable models support vision
     switch (this.config.provider) {
       case 'openai':
         return this.callOpenAIWithVision(prompt, imageAttachment);
@@ -680,14 +706,12 @@ Please analyze this image in the context of your role and provide relevant feedb
             content: prompt,
           },
         ],
-        temperature: this.config.temperature,
-        max_tokens: this.config.maxTokens,
+        ...temperatureFor(this.config.model, this.config.temperature),
+        ...reasoningEffortFor(this.config.model),
+        max_completion_tokens: this.config.maxTokens,
       });
 
-      const response = completion.choices[0]?.message?.content;
-      if (!response) {
-        throw new Error('No response received from OpenAI');
-      }
+      const response = openAIContent(completion, 'OpenAI');
 
       logger.info('OpenAI response generated', {
         model: this.config.model,
@@ -967,20 +991,19 @@ Please analyze this image in the context of your role and provide relevant feedb
         });
       }
 
+      const visionModel = process.env.OPENAI_VISION_MODEL || DEFAULT_OPENAI_VISION_MODEL;
       const completion = await this.openaiClient.chat.completions.create({
-        model: 'gpt-4-vision-preview', // Use vision-capable model
+        model: visionModel,
         messages,
-        temperature: this.config.temperature,
-        max_tokens: this.config.maxTokens,
+        ...temperatureFor(visionModel, this.config.temperature),
+        ...reasoningEffortFor(visionModel),
+        max_completion_tokens: this.config.maxTokens,
       });
 
-      const response = completion.choices[0]?.message?.content;
-      if (!response) {
-        throw new Error('No response received from OpenAI Vision');
-      }
+      const response = openAIContent(completion, 'OpenAI Vision');
 
       logger.info('OpenAI vision response generated', {
-        model: 'gpt-4-vision-preview',
+        model: visionModel,
         tokensUsed: completion.usage?.total_tokens,
         responseLength: response.length,
         imageFileName: imageAttachment.fileName,
@@ -1075,7 +1098,7 @@ Please analyze this image in the context of your role and provide relevant feedb
 
       try {
         // Make sure we have a valid model for OpenAI
-        const openaiModel = this.config.routingModel || 'gpt-3.5-turbo';
+        const openaiModel = this.config.routingModel || 'gpt-6-luna';
 
         const completion = await this.openaiClient.chat.completions.create({
           model: openaiModel as string, // Type assertion for model string
@@ -1085,14 +1108,12 @@ Please analyze this image in the context of your role and provide relevant feedb
               content: prompt,
             },
           ],
-          temperature: temperature,
-          max_tokens: maxTokens,
+          ...temperatureFor(openaiModel, temperature),
+          ...reasoningEffortFor(openaiModel),
+          max_completion_tokens: maxTokens,
         });
 
-        const response = completion.choices[0]?.message?.content;
-        if (!response) {
-          throw new Error('No response received from OpenAI routing');
-        }
+        const response = openAIContent(completion, 'OpenAI routing');
 
         return response.trim();
       } catch (error) {
@@ -1508,14 +1529,12 @@ Please analyze this image in the context of your role and provide relevant feedb
     const response = await this.openaiClient!.chat.completions.create({
       model: config.model,
       messages: [{ role: 'user', content: prompt }],
-      temperature: config.temperature,
-      max_tokens: config.maxTokens,
+      ...temperatureFor(config.model, config.temperature),
+      ...reasoningEffortFor(config.model),
+      max_completion_tokens: config.maxTokens,
     });
 
-    const content = response.choices[0]?.message?.content;
-    if (!content) {
-      throw new Error('No response content received from OpenAI');
-    }
+    const content = openAIContent(response, 'OpenAI');
 
     return content.trim();
   }

@@ -164,7 +164,7 @@ group-chat-ai/
 
 Le système supporte plusieurs fournisseurs LLM via une interface configurable :
 
-- **OpenAI** (GPT-3.5/GPT-4)
+- **OpenAI** (GPT-6)
 - **Anthropic** (Claude)
 - **AWS Bedrock** (Divers modèles)
 - **Ollama** (Modèles locaux)
@@ -172,7 +172,7 @@ Le système supporte plusieurs fournisseurs LLM via une interface configurable :
 Configurez via les variables d'environnement :
 ```bash
 LLM_PROVIDER=openai
-LLM_MODEL=gpt-3.5-turbo
+LLM_MODEL=gpt-6.2-sol
 LLM_TEMPERATURE=0.7
 LLM_MAX_TOKENS=500
 ```

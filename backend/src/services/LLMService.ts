@@ -38,6 +38,10 @@ export function extractAnthropicText(message: Anthropic.Message): string {
 
 const logger = createLogger();
 
+// Vision-capable OpenAI chat model for image attachments. gpt-4-vision-preview
+// was shut down on Dec 6, 2024; override with OPENAI_VISION_MODEL.
+const OPENAI_VISION_MODEL = process.env.OPENAI_VISION_MODEL || 'gpt-6.2-sol';
+
 export class LLMService {
   private config: LLMConfig;
   private openaiClient?: OpenAI;
@@ -680,8 +684,8 @@ Please analyze this image in the context of your role and provide relevant feedb
             content: prompt,
           },
         ],
-        temperature: this.config.temperature,
-        max_tokens: this.config.maxTokens,
+        ...temperatureFor(this.config.model, this.config.temperature),
+        max_completion_tokens: this.config.maxTokens,
       });
 
       const response = completion.choices[0]?.message?.content;
@@ -968,10 +972,10 @@ Please analyze this image in the context of your role and provide relevant feedb
       }
 
       const completion = await this.openaiClient.chat.completions.create({
-        model: 'gpt-4-vision-preview', // Use vision-capable model
+        model: OPENAI_VISION_MODEL,
         messages,
-        temperature: this.config.temperature,
-        max_tokens: this.config.maxTokens,
+        ...temperatureFor(OPENAI_VISION_MODEL, this.config.temperature),
+        max_completion_tokens: this.config.maxTokens,
       });
 
       const response = completion.choices[0]?.message?.content;
@@ -980,7 +984,7 @@ Please analyze this image in the context of your role and provide relevant feedb
       }
 
       logger.info('OpenAI vision response generated', {
-        model: 'gpt-4-vision-preview',
+        model: OPENAI_VISION_MODEL,
         tokensUsed: completion.usage?.total_tokens,
         responseLength: response.length,
         imageFileName: imageAttachment.fileName,
@@ -1075,7 +1079,7 @@ Please analyze this image in the context of your role and provide relevant feedb
 
       try {
         // Make sure we have a valid model for OpenAI
-        const openaiModel = this.config.routingModel || 'gpt-3.5-turbo';
+        const openaiModel = this.config.routingModel || 'gpt-6-luna';
 
         const completion = await this.openaiClient.chat.completions.create({
           model: openaiModel as string, // Type assertion for model string
@@ -1085,8 +1089,8 @@ Please analyze this image in the context of your role and provide relevant feedb
               content: prompt,
             },
           ],
-          temperature: temperature,
-          max_tokens: maxTokens,
+          ...temperatureFor(openaiModel, temperature),
+          max_completion_tokens: maxTokens,
         });
 
         const response = completion.choices[0]?.message?.content;
@@ -1508,8 +1512,8 @@ Please analyze this image in the context of your role and provide relevant feedb
     const response = await this.openaiClient!.chat.completions.create({
       model: config.model,
       messages: [{ role: 'user', content: prompt }],
-      temperature: config.temperature,
-      max_tokens: config.maxTokens,
+      ...temperatureFor(config.model, config.temperature),
+      max_completion_tokens: config.maxTokens,
     });
 
     const content = response.choices[0]?.message?.content;

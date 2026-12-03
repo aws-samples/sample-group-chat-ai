@@ -43,6 +43,10 @@ describe('supportsSamplingParameters', () => {
     'claude-opus-4-8',
     'claude-mythos-5-1',
     'claude-mythos-preview',
+    'gpt-6.2-sol',
+    'gpt-6-luna',
+    'gpt-5.6-terra',
+    'o3',
   ])('is false for %s', modelId => {
     expect(supportsSamplingParameters(modelId)).toBe(false);
   });
@@ -55,7 +59,8 @@ describe('supportsSamplingParameters', () => {
     'anthropic.claude-3-5-haiku-20241022-v1:0',
     'amazon.nova-pro-v1:0',
     'openai.gpt-oss-120b-1:0',
-    'gpt-4',
+    'gpt-4o',
+    'gpt-oss-120b',
     'gemma:2b',
     '',
     undefined,

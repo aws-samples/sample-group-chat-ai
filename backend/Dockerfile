@@ -1,6 +1,25 @@
 # Copyright 2025 Amazon.com, Inc. or its affiliates.
 # SPDX-License-Identifier: MIT-0
 
+# Build stage: install all dependencies from the lockfile (dev dependencies
+# included) and compile shared and backend. Only the compiled output reaches
+# the runtime image.
+# The frontend and infrastructure workspaces are not copied (the CDK asset
+# excludes frontend), so install only the two workspaces the backend needs.
+FROM node:26-slim AS build
+
+WORKDIR /app
+
+COPY package.json package-lock.json tsconfig.json ./
+COPY shared/package.json shared/tsconfig.json ./shared/
+COPY backend/package.json backend/tsconfig.json ./backend/
+RUN npm ci --workspace=shared --workspace=backend
+
+COPY shared/src ./shared/src
+COPY backend/src ./backend/src
+RUN npm run build --workspace=shared && npm run build --workspace=backend
+
+# Runtime stage: production dependencies only (no eslint, jest or other dev tooling).
 FROM node:26-slim
 
 # Install curl for health check
@@ -9,28 +28,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl && apt-get
 # Create non-root user
 RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /bin/false appuser
 
-# Set working directory
 WORKDIR /app
 
-# Copy root tsconfig.json for workspace configuration
-COPY tsconfig.json ./
-COPY package*.json ./
-RUN npm install
+COPY package.json package-lock.json ./
+COPY shared/package.json ./shared/
+COPY backend/package.json ./backend/
+RUN npm ci --omit=dev --workspace=shared --workspace=backend \
+  && npm cache clean --force \
+  && chown -R appuser:appuser /app
 
-# Copy shared package and build it
-WORKDIR /app/shared
-COPY shared/*.json ./
-COPY shared/src ./src
-RUN npm install && npm run build
+COPY --from=build --chown=appuser:appuser /app/shared/dist ./shared/dist
+COPY --from=build --chown=appuser:appuser /app/backend/dist ./backend/dist
+# swagger-jsdoc reads the OpenAPI annotations from these TypeScript sources at
+# startup (see backend/src/config/swagger.ts), relative to /app/backend.
+COPY --from=build --chown=appuser:appuser /app/backend/src/controllers ./backend/src/controllers
+COPY --from=build --chown=appuser:appuser /app/backend/src/index.ts ./backend/src/index.ts
 
-# Copy backend files
 WORKDIR /app/backend
-COPY backend/*.json ./
-COPY backend/src ./src
-RUN npm install && npm run build
-
-# Change ownership to non-root user
-RUN chown -R appuser:appuser /app
 
 # Switch to non-root user
 USER appuser

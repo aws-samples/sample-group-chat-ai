@@ -53,6 +53,17 @@ export function temperatureFor(
   return { temperature };
 }
 
+/**
+ * `reasoning_effort` for OpenAI Chat Completions: `low` for reasoning models,
+ * nothing for the rest. Reasoning tokens count toward `max_completion_tokens`,
+ * so the default effort (`medium` on GPT-6.2 Sol) can use the whole token budget
+ * and leave the reply empty. GPT-6.2 Sol rejects `none`, and OpenAI's migration
+ * guide says to use `low` instead.
+ */
+export function reasoningEffortFor(modelId: string | undefined): { reasoning_effort?: 'low' } {
+  return modelId && OPENAI_REASONING_MODEL.test(modelId) ? { reasoning_effort: 'low' } : {};
+}
+
 const CLAUDE_5_FAMILY = /claude-(opus|sonnet|haiku)-5(?:-\d{1,2})?(?![0-9])/;
 
 /**

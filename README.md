@@ -178,6 +178,8 @@ LLM_PROVIDER=openai
 LLM_MODEL=gpt-6.2-sol
 LLM_TEMPERATURE=0.7
 LLM_MAX_TOKENS=500
+# Optional: model for image attachments (default: gpt-6.2-sol)
+OPENAI_VISION_MODEL=gpt-6.2-sol
 ```
 
 ### Development Mode

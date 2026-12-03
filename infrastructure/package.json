@@ -26,7 +26,7 @@
     "synth": "cdk synth"
   },
   "dependencies": {
-    "aws-cdk-lib": "2.275.0",
+    "aws-cdk-lib": "2.278.0",
     "cdk-nag": "3.1.0",
     "constructs": "^10.0.5"
   },

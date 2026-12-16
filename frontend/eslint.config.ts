@@ -28,6 +28,11 @@ export default defineConfig([
       }
     }
   },
+  // Jest globals (describe, test, expect, ...) for test files
+  {
+    files: ["**/__tests__/**/*.{ts,tsx}", "**/*.{test,spec}.{ts,tsx}"],
+    languageOptions: { globals: { ...globals.jest } }
+  },
   // Apply TypeScript rules only to TypeScript files
   {
     files: ["**/*.{ts,tsx,mts}"],

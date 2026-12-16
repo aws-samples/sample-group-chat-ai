@@ -5,7 +5,6 @@ import { Router, Request, Response, NextFunction } from 'express';
 import {
   UploadFileRequest,
   UploadFileResponse,
-  CompleteFileUploadRequest,
   CompleteFileUploadResponse,
   UpdateFileAssociationsRequest,
   UpdateFileAssociationsResponse,

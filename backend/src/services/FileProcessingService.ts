@@ -138,12 +138,13 @@ export class FileProcessingService {
         // Navigate the Word document structure to extract text
         // Word documents store text in w:t elements within paragraphs
         let text = '';
-        const extractTextRecursive = (obj: any): void => {
-          if (typeof obj === 'string') {
-            text += obj + ' ';
-          } else if (Array.isArray(obj)) {
-            obj.forEach(item => extractTextRecursive(item));
-          } else if (obj && typeof obj === 'object') {
+        const extractTextRecursive = (value: unknown): void => {
+          if (typeof value === 'string') {
+            text += value + ' ';
+          } else if (Array.isArray(value)) {
+            value.forEach(item => extractTextRecursive(item));
+          } else if (value && typeof value === 'object') {
+            const obj = value as Record<string, unknown>;
             // Check for text nodes
             if (obj['w:t']) {
               text += obj['w:t'] + ' ';
@@ -154,7 +155,7 @@ export class FileProcessingService {
               text += '\n';
             }
             // Recursively process all properties
-            Object.values(obj).forEach(value => extractTextRecursive(value));
+            Object.values(obj).forEach(child => extractTextRecursive(child));
           }
         };
 

@@ -148,7 +148,7 @@ export class FileStorageService {
       }
 
       const chunks: Uint8Array[] = [];
-      for await (const chunk of response.Body as any) {
+      for await (const chunk of response.Body as AsyncIterable<Uint8Array>) {
         chunks.push(chunk);
       }
 
@@ -181,8 +181,8 @@ export class FileStorageService {
 
       await this.s3Client.send(command);
       return true;
-    } catch (error: any) {
-      if (error.name === 'NotFound') {
+    } catch (error: unknown) {
+      if ((error as { name?: string }).name === 'NotFound') {
         return false;
       }
       throw error;

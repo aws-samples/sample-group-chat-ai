@@ -687,7 +687,7 @@ export class UserSessionStorage {
     return session || null;
   }
 
-  private async findSessionBySessionIdFromDynamoDB(sessionId: SessionId): Promise<Session | null> {
+  private async findSessionBySessionIdFromDynamoDB(_sessionId: SessionId): Promise<Session | null> {
     // For DynamoDB, we'd need to scan since sessionId is not the partition key
     // For now, return null to fall back to memory storage behavior
     logger.warn('DynamoDB session lookup by sessionId alone is not implemented');

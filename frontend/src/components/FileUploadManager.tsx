@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Container,
   Header,
@@ -44,6 +45,7 @@ export const FileUploadManager: React.FC<FileUploadManagerProps> = ({
   availablePersonas,
   onFilesUpdated,
 }) => {
+  const { t } = useTranslation();
   const { apiService } = useApi();
   const [files, setFiles] = useState<FileContext[]>([]);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -410,7 +412,7 @@ export const FileUploadManager: React.FC<FileUploadManagerProps> = ({
               header: 'Available To',
               cell: (item) => {
                 if (item.associatedPersonas.length === 0) {
-                  return <Badge color="green">All Personas</Badge>;
+                  return <Badge color="green">{/*nosemgrep: i18next-key-format */ t('common:labels.allPersonas')}</Badge>;
                 }
                 return (
                   <SpaceBetween size="xxs" direction="horizontal">
@@ -445,7 +447,7 @@ export const FileUploadManager: React.FC<FileUploadManagerProps> = ({
           items={files}
           empty={
             <Box textAlign="center" color="inherit">
-              <b>No files uploaded</b>
+              <b>{/*nosemgrep: i18next-key-format */ t('common:labels.noFilesUploaded')}</b>
               <Box padding={{ bottom: 's' }} variant="p" color="inherit">
                 Upload files to provide contextual knowledge to personas
               </Box>

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Modal,
   SpaceBetween,
@@ -43,6 +44,7 @@ export const FileManagementSetup: React.FC<FileManagementSetupProps> = ({
   files,
   onFilesChange,
 }) => {
+  const { t } = useTranslation();
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isGlobal, setIsGlobal] = useState(true);
   const [selectedPersonas, setSelectedPersonas] = useState<string[]>([]);
@@ -263,7 +265,7 @@ export const FileManagementSetup: React.FC<FileManagementSetupProps> = ({
                 header: 'Available To',
                 cell: (item) => {
                   if (item.isGlobal) {
-                    return <Badge color="green">All Personas</Badge>;
+                    return <Badge color="green">{/*nosemgrep: i18next-key-format */ t('common:labels.allPersonas')}</Badge>;
                   }
                   return (
                     <SpaceBetween size="xxs" direction="horizontal">
@@ -287,7 +289,7 @@ export const FileManagementSetup: React.FC<FileManagementSetupProps> = ({
             items={files}
             empty={
               <Box textAlign="center" color="inherit">
-                <b>No files added yet</b>
+                <b>{/*nosemgrep: i18next-key-format */ t('common:labels.noFilesAdded')}</b>
                 <Box padding={{ bottom: 's' }} variant="p" color="inherit">
                   Add files above to include them in the conversation
                 </Box>

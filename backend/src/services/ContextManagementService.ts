@@ -295,7 +295,7 @@ export class ContextManagementService {
   /**
    * Get context usage statistics
    */
-  getContextStats(session: Session, personaId?: string): {
+  getContextStats(session: Session): {
     totalFiles: number;
     totalTokens: number;
     filesByPersona: Record<string, number>;

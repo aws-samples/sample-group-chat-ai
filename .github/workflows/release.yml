@@ -44,15 +44,8 @@ jobs:
       - name: Build (shared -> frontend -> backend)
         run: npm run build
 
-      - name: Test (shared + backend)
-        # NOTE: frontend tests include an i18n hardcoded-text guard that currently
-        # has pre-existing failures (untranslated JSX strings). The release gate
-        # runs the shared and backend suites, which pass cleanly, so a tagged
-        # release is not blocked by that unrelated drift. Re-enable `npm test`
-        # (full suite) here once the frontend i18n findings are resolved.
-        run: |
-          npm run test:shared
-          npm run test:backend
+      - name: Test (shared + frontend + backend)
+        run: npm test
 
       - name: Package build artifacts
         run: |

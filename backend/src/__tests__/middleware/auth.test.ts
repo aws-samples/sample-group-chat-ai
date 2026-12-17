@@ -140,9 +140,12 @@ describe('verifyAccessToken', () => {
     process.env.AUTH_DISABLED = 'true';
     delete process.env.NODE_ENV;
 
-    const identity = await verifyAccessToken('alice-dev');
+    // The dev identity comes from the x-dev-user-id header value, as in
+    // authMiddleware; the token string itself is not an identity.
+    const identity = await verifyAccessToken('ignored-token', 'alice-dev');
     expect(identity.sub).toBe('alice-dev');
     expect(identity.username).toBe('alice-dev');
+    expect((await verifyAccessToken('alice-dev')).sub).toBe('local-dev-user');
   });
 
   it('falls back to a fixed dev user when AUTH_DISABLED=true and no token given', async () => {

@@ -82,11 +82,13 @@ function getVerifier() {
  * Throws on a missing/invalid/expired token so callers can fail closed.
  */
 export async function verifyAccessToken(
-  token: string | null | undefined
+  token: string | null | undefined,
+  devUserHeader?: string | null
 ): Promise<AuthenticatedIdentity> {
   if (isAuthDisabled()) {
-    const devUser = (typeof token === 'string' && token.trim()) || 'local-dev-user';
-    return { sub: devUser, username: devUser, email: undefined };
+    // Same rule as authMiddleware, so REST and WebSocket agree on who the
+    // local-dev caller is; the token string is not used as an identity.
+    return devIdentity(devUserHeader);
   }
 
   if (!token) {
@@ -102,6 +104,15 @@ export async function verifyAccessToken(
         ? ((payload as Record<string, unknown>).email as string)
         : undefined,
   };
+}
+
+/**
+ * Local-dev identity (AUTH_DISABLED only): the `x-dev-user-id` header value, or
+ * a fixed dev user. Shared by the HTTP middleware and the WebSocket handshake.
+ */
+function devIdentity(headerValue: string | null | undefined): AuthenticatedIdentity {
+  const devUser = headerValue || 'local-dev-user';
+  return { sub: devUser, username: devUser, email: undefined };
 }
 
 export function extractBearerToken(req: Request): string | null {
@@ -134,8 +145,7 @@ export async function authMiddleware(
   if (isAuthDisabled()) {
     // Local-dev only: synthesize an identity from a header or a fixed dev user
     // so path-vs-identity checks still run end to end without Cognito.
-    const devUser = req.get('x-dev-user-id') || 'local-dev-user';
-    req.auth = { sub: devUser, username: devUser, email: undefined };
+    req.auth = devIdentity(req.get('x-dev-user-id'));
     next();
     return;
   }

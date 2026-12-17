@@ -111,10 +111,15 @@ export class WebSocketServer {
       (typeof url.query.access_token === 'string' && url.query.access_token) ||
       null;
 
+    // Local dev only (AUTH_DISABLED): the identity comes from the same
+    // x-dev-user-id header the REST middleware reads.
+    const devHeader = info.req.headers?.['x-dev-user-id'];
+    const devUserHeader = Array.isArray(devHeader) ? devHeader[0] : devHeader;
+
     // Promise.resolve().then() turns any synchronous throw from the
     // verifier into a rejection, so every failure lands in the 401 below.
     Promise.resolve()
-      .then(() => verifyAccessToken(token))
+      .then(() => verifyAccessToken(token, devUserHeader))
       .then(
         identity => {
           // Cheap early rejection; the connection handler enforces the cap

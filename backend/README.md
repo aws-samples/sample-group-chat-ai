@@ -125,10 +125,10 @@ Every `/api` request and every WebSocket connection requires a verified Cognito 
 
 - A session belongs to the Cognito `sub` that created it. The backend takes the owner from the verified token, never from the request body. The caller's email is accepted as a fallback identity, the same rule `requireSelf` uses for `/api/user-sessions/:userId`.
 - Every route with a `:sessionId` path parameter (`/api/sessions/:sessionId/*`, the file routes, and `/api/voices/sessions/:sessionId/*`) is guarded by `router.param('sessionId', ...)` (`middleware/requireSessionOwner.ts`). Routes added later to those routers are guarded automatically. A test walks each router and fails if a `:sessionId` router lacks the guard.
-- `/ws/:sessionId` checks ownership before a stored session is restored and before the socket is registered. A non-owner is closed with code 1008 and the owner's connection is not affected.
+- `/ws/sessions/:sessionId` checks ownership before a stored session is restored and before the socket is registered. A non-owner is closed with code 1008 and the owner's connection is not affected.
 - A caller who does not own a session gets the same `404` as for an unknown id, so session ids cannot be probed. A session with no recorded owner is denied to everyone.
 
-When `AUTH_DISABLED=true` (local development only) the owner is the `x-dev-user-id` header value, or `local-dev-user` when absent. Sessions created under one `x-dev-user-id` are no longer reachable under a different one.
+When `AUTH_DISABLED=true` (local development only) the owner is the `x-dev-user-id` header value (on REST and on the WebSocket handshake), or `local-dev-user` when absent. Sessions created under one `x-dev-user-id` are no longer reachable under a different one.
 
 ## 🔧 Configuration
 

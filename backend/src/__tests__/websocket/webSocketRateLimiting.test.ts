@@ -10,7 +10,7 @@ import { WebSocketRateLimiter, WebSocketRateLimitConfig } from '../../websocket/
 import { SessionService } from '../../services/SessionService';
 import { UserSessionStorage } from '../../services/UserSessionStorage';
 
-// With AUTH_DISABLED the token query parameter becomes the verified `sub`,
+// With AUTH_DISABLED the x-dev-user-id header becomes the verified `sub`,
 // which lets each test pick its own user. Cognito verification is unchanged.
 process.env.AUTH_DISABLED = 'true';
 
@@ -71,7 +71,9 @@ describe('WebSocket rate limiting (integration)', () => {
   const connect = (user: string, sessionId: string) =>
     new Promise<{ ws: WebSocket; frames: Frame[] }>((resolve, reject) => {
       sessionOwners[sessionId] = user;
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}?token=${user}`);
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}`, {
+        headers: { 'x-dev-user-id': user },
+      });
       openSockets.push(ws);
       const frames: Frame[] = [];
       ws.on('message', raw => {

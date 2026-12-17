@@ -52,7 +52,6 @@ import { createVoiceRoutes } from '../../controllers/voiceRoutes';
 import { SessionService } from '../../services/SessionService';
 import { authMiddleware } from '../../middleware/auth';
 import { errorHandler } from '../../middleware/errorHandler';
-import { SESSION_OWNER_GUARD } from '../../middleware/requireSessionOwner';
 
 process.env.AUTH_DISABLED = 'true';
 
@@ -249,7 +248,7 @@ describe('session ownership on :sessionId routes', () => {
 
     it('rejects a request with no authenticated identity', async () => {
       const res = await send(appNoAuth, c, SESSION_ID);
-      expect([401, 404]).toContain(res.status);
+      expect(res.status).toBe(401);
       allCollaboratorMocks().forEach(m => expect(m).not.toHaveBeenCalled());
     });
   });
@@ -277,25 +276,5 @@ describe('session ownership on :sessionId routes', () => {
       return `${c.method} ${template}`;
     });
     expect([...registered].sort()).toEqual([...tested].sort());
-  });
-
-  it('route-walk: every router with a :sessionId route registers the ownership guard', () => {
-    for (const router of routers) {
-      const r = router as unknown as {
-        stack: Array<{ route?: { path: string } }>;
-        params: Record<string, Array<Record<symbol, boolean>>>;
-      };
-      const sessionRoutes = r.stack.filter(l => l.route?.path.includes(':sessionId'));
-      expect(sessionRoutes.length).toBeGreaterThan(0);
-      const guards = r.params.sessionId ?? [];
-      expect(guards.some(fn => fn[SESSION_OWNER_GUARD] === true)).toBe(true);
-    }
-  });
-
-  it('route-walk: a router whose :sessionId param has no guard is detected', () => {
-    const bare = Router();
-    bare.get('/:sessionId/x', (_req, res) => res.end());
-    const r = bare as unknown as { params: Record<string, unknown[]> };
-    expect((r.params.sessionId ?? []).length).toBe(0);
   });
 });

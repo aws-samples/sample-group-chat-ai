@@ -168,4 +168,52 @@ describe('UserSessionController', () => {
       });
     });
   });
+
+  describe('POST /user-sessions/:userId/:sessionId/resume (cross-user)', () => {
+    const makeStored = (sessionId: string, userId: string): Session =>
+      ({
+        sessionId,
+        userId,
+        title: 'Private',
+        createdAt: Date.now(),
+        lastActivity: Date.now(),
+        status: SessionStatus.ACTIVE,
+        conversationHistory: [],
+        activePersonas: [],
+        personaContexts: {},
+        totalMessages: 0,
+        isResumable: true,
+      }) as unknown as Session;
+
+    it('does not let another user resume or read a session by using their own path id', async () => {
+      await userSessionStorage.storeUserSession(makeStored('victim-session', 'victim-user'));
+
+      // Attacker names themself in the path (passes requireSelf) but the
+      // session is stored under the victim: it must not be found or restored.
+      const own = await request(app)
+        .post('/user-sessions/attacker-user/victim-session/resume')
+        .set('x-dev-user-id', 'attacker-user')
+        .expect(404);
+      expect(JSON.stringify(own.body)).not.toContain('Private');
+      expect(await sessionService.getSession('victim-session')).toBeNull();
+
+      // Attacker names the victim in the path: requireSelf rejects it.
+      await request(app)
+        .post('/user-sessions/victim-user/victim-session/resume')
+        .set('x-dev-user-id', 'attacker-user')
+        .expect(403);
+      expect(await sessionService.getSession('victim-session')).toBeNull();
+    });
+
+    it('lets the owner resume their own session', async () => {
+      await userSessionStorage.storeUserSession(makeStored('own-session', 'owner-user'));
+
+      const res = await request(app)
+        .post('/user-sessions/owner-user/own-session/resume')
+        .set('x-dev-user-id', 'owner-user')
+        .expect(200);
+      expect(res.body.canResume).toBe(true);
+      expect((await sessionService.getSession('own-session'))?.userId).toBe('owner-user');
+    });
+  });
 });

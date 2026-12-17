@@ -18,12 +18,16 @@ import { FileStorageService } from '../services/FileStorageService';
 import { FileProcessingService } from '../services/FileProcessingService';
 import { ContextManagementService } from '../services/ContextManagementService';
 import { SessionService } from '../services/SessionService';
+import { createSessionOwnerParam } from '../middleware/requireSessionOwner';
 import { asString } from '../utils/requestParams';
 
 const logger = createLogger();
 
 export function createFileRoutes(sessionService: SessionService) {
   const router = Router();
+
+  // Ownership guard for every route with a :sessionId path parameter.
+  router.param('sessionId', createSessionOwnerParam(sessionService));
   const fileStorageService = new FileStorageService();
   const fileProcessingService = new FileProcessingService();
   const contextManagementService = new ContextManagementService();

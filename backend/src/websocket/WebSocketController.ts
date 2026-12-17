@@ -15,6 +15,7 @@ import { createLogger } from '../config/logger';
 import { SessionWebSocketManager } from './SessionWebSocketManager';
 import { SessionService } from '../services/SessionService';
 import { UserSessionStorage } from '../services/UserSessionStorage';
+import { AuthenticatedIdentity, sessionBelongsTo } from '../middleware/auth';
 import { FrameDecision, WebSocketRateLimiter, WS_CLOSE_RATE_LIMITED } from './rateLimiter';
 
 const logger = createLogger();
@@ -62,31 +63,45 @@ export class WebSocketController {
   }
 
   /**
-   * Handle new WebSocket connection
+   * Handle new WebSocket connection.
+   *
+   * Ownership is checked BEFORE a stored session is restored to memory and
+   * BEFORE the socket is registered, so a non-owner can neither load another
+   * user's session nor displace the owner's live connection. Unknown id, other
+   * owner and ownerless sessions are all closed with the same 1008 reason.
    */
-  async handleConnection(ws: WebSocket, sessionId: string): Promise<void> {
+  async handleConnection(
+    ws: WebSocket,
+    sessionId: string,
+    identity: AuthenticatedIdentity | undefined
+  ): Promise<void> {
     try {
       // First, try to get session from active SessionService
       let session = await this.sessionService.getSession(sessionId);
+      let restoreFromStorage = false;
 
       // If not found in active sessions, check persistent storage
       if (!session) {
         logger.info('Session not found in active sessions, checking persistent storage', { sessionId });
-        const storedSession = await this.userSessionStorage.findSessionBySessionId(sessionId);
+        session = await this.userSessionStorage.findSessionBySessionId(sessionId);
+        restoreFromStorage = true;
+      }
 
-        if (!storedSession) {
-          logger.warn('WebSocket connection attempted for non-existent session', { sessionId });
-          ws.close(1008, 'Session not found');
-          return;
-        }
+      if (!session || !sessionBelongsTo(session, identity)) {
+        logger.warn('WebSocket connection rejected - session not found or not owned by caller', {
+          authenticatedSub: identity?.sub,
+        });
+        ws.close(1008, 'Session not found');
+        return;
+      }
 
+      if (restoreFromStorage) {
         // Restore session to active memory
         logger.info('Restoring session to active memory for WebSocket connection', {
           sessionId,
-          userId: storedSession.userId
+          userId: session.userId,
         });
-        this.sessionService.restoreSession(storedSession);
-        session = storedSession;
+        this.sessionService.restoreSession(session);
       }
 
       // Register the connection

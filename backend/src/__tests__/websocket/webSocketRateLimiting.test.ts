@@ -10,7 +10,7 @@ import { WebSocketRateLimiter, WebSocketRateLimitConfig } from '../../websocket/
 import { SessionService } from '../../services/SessionService';
 import { UserSessionStorage } from '../../services/UserSessionStorage';
 
-// With AUTH_DISABLED the token query parameter becomes the verified `sub`,
+// With AUTH_DISABLED the x-dev-user-id header becomes the verified `sub`,
 // which lets each test pick its own user. Cognito verification is unchanged.
 process.env.AUTH_DISABLED = 'true';
 
@@ -40,13 +40,17 @@ describe('WebSocket rate limiting (integration)', () => {
   // reaches processMessageStreaming, which is where Bedrock would be called.
   let processMessageStreaming: jest.Mock;
   const openSockets: WebSocket[] = [];
+  // Session ownership: connect() registers the connecting user as the owner.
+  const sessionOwners: Record<string, string> = {};
 
   const start = async (config: WebSocketRateLimitConfig) => {
     processMessageStreaming = jest.fn(async (_sessionId, _request, callbacks) => {
       callbacks.onAllFinished(0);
     });
     const sessionService = {
-      getSession: jest.fn(async (sessionId: string) => ({ sessionId })),
+      getSession: jest.fn(async (sessionId: string) =>
+        sessionOwners[sessionId] ? { sessionId, userId: sessionOwners[sessionId] } : null
+      ),
       restoreSession: jest.fn(),
       processMessageStreaming,
       handleAudioAcknowledgment: jest.fn(),
@@ -66,7 +70,10 @@ describe('WebSocket rate limiting (integration)', () => {
   /** Open a socket and resolve once the server's connection_established frame arrives. */
   const connect = (user: string, sessionId: string) =>
     new Promise<{ ws: WebSocket; frames: Frame[] }>((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}?token=${user}`);
+      sessionOwners[sessionId] = user;
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}`, {
+        headers: { 'x-dev-user-id': user },
+      });
       openSockets.push(ws);
       const frames: Frame[] = [];
       ws.on('message', raw => {

@@ -193,7 +193,7 @@ export class WebSocketServer {
         logger.info('New WebSocket connection', { sessionId, authenticatedSub: identity.sub });
 
         // Handle the connection through the controller
-        await this.webSocketController.handleConnection(ws, sessionId);
+        await this.webSocketController.handleConnection(ws, sessionId, identity);
       } catch (error) {
         logger.error('Error handling WebSocket connection', { error });
         ws.close(1011, 'Server error');

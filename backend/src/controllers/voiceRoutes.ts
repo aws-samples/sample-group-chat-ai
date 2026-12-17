@@ -4,10 +4,14 @@
 import { Router } from 'express';
 import { VoiceController } from './voiceController';
 import { SessionService } from '../services/SessionService';
+import { createSessionOwnerParam } from '../middleware/requireSessionOwner';
 
 // Factory function to create voice routes with dependencies
 export function createVoiceRoutes(sessionService: SessionService): Router {
   const router = Router();
+
+  // Ownership guard for every route with a :sessionId path parameter.
+  router.param('sessionId', createSessionOwnerParam(sessionService));
   const voiceController = new VoiceController(sessionService);
 
   /**

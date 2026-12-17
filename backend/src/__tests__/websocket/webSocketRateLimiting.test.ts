@@ -40,13 +40,17 @@ describe('WebSocket rate limiting (integration)', () => {
   // reaches processMessageStreaming, which is where Bedrock would be called.
   let processMessageStreaming: jest.Mock;
   const openSockets: WebSocket[] = [];
+  // Session ownership: connect() registers the connecting user as the owner.
+  const sessionOwners: Record<string, string> = {};
 
   const start = async (config: WebSocketRateLimitConfig) => {
     processMessageStreaming = jest.fn(async (_sessionId, _request, callbacks) => {
       callbacks.onAllFinished(0);
     });
     const sessionService = {
-      getSession: jest.fn(async (sessionId: string) => ({ sessionId })),
+      getSession: jest.fn(async (sessionId: string) =>
+        sessionOwners[sessionId] ? { sessionId, userId: sessionOwners[sessionId] } : null
+      ),
       restoreSession: jest.fn(),
       processMessageStreaming,
       handleAudioAcknowledgment: jest.fn(),
@@ -66,6 +70,7 @@ describe('WebSocket rate limiting (integration)', () => {
   /** Open a socket and resolve once the server's connection_established frame arrives. */
   const connect = (user: string, sessionId: string) =>
     new Promise<{ ws: WebSocket; frames: Frame[] }>((resolve, reject) => {
+      sessionOwners[sessionId] = user;
       const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}?token=${user}`);
       openSockets.push(ws);
       const frames: Frame[] = [];

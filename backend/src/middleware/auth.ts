@@ -174,6 +174,22 @@ export function identityKeysFor(auth: AuthenticatedIdentity): string[] {
 }
 
 /**
+ * Single ownership rule shared by the REST session guard and the WebSocket
+ * handshake: a session belongs to the caller whose `sub` (or email, the
+ * documented fallback) equals the session's `userId`. Fails closed when there is
+ * no session, no authenticated caller, or the session has no owner recorded.
+ */
+export function sessionBelongsTo(
+  session: { userId?: string } | null | undefined,
+  auth: AuthenticatedIdentity | undefined
+): boolean {
+  if (!session || !auth || !session.userId) {
+    return false;
+  }
+  return identityKeysFor(auth).includes(session.userId);
+}
+
+/**
  * Route guard: the `:userId` path parameter MUST match the authenticated
  * caller's own identity. Prevents one user from reading or mutating another
  * user's sessions by supplying a different userId in the URL.

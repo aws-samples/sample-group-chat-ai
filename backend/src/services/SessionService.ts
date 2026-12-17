@@ -30,6 +30,7 @@ import { ConversationOrchestrator } from './ConversationOrchestrator';
 import { UserSessionStorage } from './UserSessionStorage';
 import { SessionTitleGenerator } from './SessionTitleGenerator';
 import { SharedServices } from './SharedServices';
+import { AuthenticatedIdentity, sessionBelongsTo } from '../middleware/auth';
 
 const logger = createLogger();
 
@@ -734,6 +735,19 @@ export class SessionService {
   }
 
   /**
+   * Caller-scoped lookup. Returns the session only when it belongs to `auth`
+   * (see sessionBelongsTo); an unknown id, a session owned by someone else and a
+   * session with no owner are indistinguishable to the caller (all null).
+   */
+  async getOwnedSession(
+    sessionId: string,
+    auth: AuthenticatedIdentity | undefined
+  ): Promise<Session | null> {
+    const session = await this.getSession(sessionId);
+    return sessionBelongsTo(session, auth) ? session : null;
+  }
+
+  /**
    * Update an existing session
    */
   async updateSession(session: Session): Promise<void> {
@@ -783,7 +797,6 @@ export class SessionService {
       logger.warn('Session not found', {
         sessionId,
         activeSessions: this.sessions.size,
-        availableSessionIds: Array.from(this.sessions.keys()).slice(0, 5), // Log first 5 for debugging
       });
       throw new ResourceNotFoundException(
         `Session with ID '${sessionId}' not found. The session may have expired or the server may have been restarted.`,

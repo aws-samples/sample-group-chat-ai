@@ -3,6 +3,7 @@
 
 import request from 'supertest';
 import express, { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { Session, SessionStatus } from '@group-chat-ai/shared';
 
 // Heavy collaborators are replaced so the tests can prove they are never
@@ -139,6 +140,8 @@ describe('session ownership on :sessionId routes', () => {
   const build = (withAuth: boolean) => {
     const a = express();
     a.use(express.json());
+    // Mirrors index.ts: rate limiting runs ahead of authentication.
+    a.use('/api', rateLimit({ windowMs: 60_000, limit: 100_000 }));
     if (withAuth) {
       a.use('/api', authMiddleware);
     }

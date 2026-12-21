@@ -279,6 +279,7 @@ The system supports 14 languages for personas and documentation:
   - WebSocket connections: at most 5 open connections per user (`WS_MAX_CONNECTIONS_PER_USER`) and 20 handshakes per client IP per minute (`WS_CONN_RATE_LIMIT_MAX`, `WS_CONN_RATE_LIMIT_WINDOW_MS`).
   - All limits are kept in memory in each backend instance. With more than one instance, each enforces its own limits; enforcing them across instances needs a shared store such as Redis or DynamoDB. See `backend/.env.example` for every setting.
 - **HTTPS**: All communications encrypted in production
+- **Origin protection**: The load balancer accepts traffic only from the CloudFront managed prefix list, and its listener returns 403 unless the request carries the `x-origin-verify` header. CloudFront adds that header from a generated Secrets Manager secret (`group-chat-ai/<env>/origin-verify`), so requests that reach the load balancer through another CloudFront distribution are refused. The secret is resolved when the stacks deploy. To rotate it, update the secret value and redeploy both stacks; requests can return 403 briefly between the two stack updates.
 
 ## 📊 Monitoring & Observability
 

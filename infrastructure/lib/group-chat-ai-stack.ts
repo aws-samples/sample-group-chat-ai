@@ -6,6 +6,7 @@ import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as cr from 'aws-cdk-lib/custom-resources';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as s3 from 'aws-cdk-lib/aws-s3';
@@ -33,6 +34,13 @@ function parseBooleanContext(scope: Construct, key: string, defaultValue: boolea
   }
   throw new Error(`CDK context "${key}" must be true or false, got: ${JSON.stringify(raw)}`);
 }
+
+/** Header CloudFront adds to origin requests; the ALB listener rule requires it. */
+export const ORIGIN_VERIFY_HEADER = 'x-origin-verify';
+
+/** Name of the Secrets Manager secret holding the header value, shared by both stacks. */
+export const originVerifySecretName = (environment: string): string =>
+  `group-chat-ai/${environment}/origin-verify`;
 
 export interface GroupChatAIStackProps extends cdk.StackProps {
   environment: string;
@@ -658,6 +666,47 @@ export class GroupChatAIStack extends cdk.Stack {
       ec2.Port.tcp(80),
       'Allow CloudFront access only'
     );
+
+    // Only forward requests that carry the secret header CloudFront adds to the
+    // origin request. The prefix list above covers every CloudFront distribution,
+    // so the header is what ties the ALB to this deployment's distribution.
+    // The listener's default action answers 403; the rule below forwards.
+    // The frontend stack reads the same secret by name (ORIGIN_VERIFY_SECRET_NAME).
+    // shortcut: the value is resolved at deploy time, so rotate by updating the
+    // secret and redeploying both stacks; a brief 403 window is expected.
+    const originVerifySecret = new secretsmanager.Secret(this, 'OriginVerifySecret', {
+      secretName: originVerifySecretName(environment),
+      description: 'Value of the X-Origin-Verify header that CloudFront sends to the load balancer',
+      generateSecretString: {
+        excludePunctuation: true,
+        passwordLength: 40,
+      },
+    });
+    addNagSuppressions(originVerifySecret, [
+      {
+        id: 'AwsSolutions-SMG4',
+        reason: 'The secret is a shared header value resolved at deploy time; rotating it requires a redeploy of both stacks, so automatic rotation is not configured'
+      }
+    ]);
+    const cfnListener = this.service.listener.node.defaultChild as elbv2.CfnListener;
+    cfnListener.addPropertyOverride('DefaultActions', [
+      {
+        Type: 'fixed-response',
+        FixedResponseConfig: {
+          StatusCode: '403',
+          ContentType: 'text/plain',
+          MessageBody: 'Forbidden',
+        },
+      },
+    ]);
+    new elbv2.ApplicationListenerRule(this, 'OriginVerifyRule', {
+      listener: this.service.listener,
+      priority: 1,
+      conditions: [
+        elbv2.ListenerCondition.httpHeader(ORIGIN_VERIFY_HEADER, [originVerifySecret.secretValue.unsafeUnwrap()]),
+      ],
+      action: elbv2.ListenerAction.forward([this.service.targetGroup]),
+    });
 
     // Enable ALB access logs
     this.service.loadBalancer.logAccessLogs(albLogsBucket, 'alb-access-logs');

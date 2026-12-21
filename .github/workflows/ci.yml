@@ -47,3 +47,19 @@ jobs:
 
       - name: Test (shared + frontend + backend)
         run: npm test
+
+      - name: Test infrastructure
+        run: npm test --workspace infrastructure
+
+      # Synthesizing runs cdk-nag (AwsSolutionsChecks, pinned in
+      # infrastructure/package.json); any unsuppressed error fails the build.
+      # The dummy account and availability zones keep synth offline.
+      - name: Synthesize CDK app with cdk-nag
+        working-directory: infrastructure
+        env:
+          CDK_DEFAULT_ACCOUNT: '123456789012'
+          CDK_DEFAULT_REGION: us-west-2
+          DEPLOY_ENV: dev
+        run: |
+          printf '{"availability-zones:account=123456789012:region=us-west-2":["us-west-2a","us-west-2b"]}' > cdk.context.json
+          npx cdk synth --quiet

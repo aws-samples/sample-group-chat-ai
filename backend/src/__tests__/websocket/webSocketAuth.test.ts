@@ -97,15 +97,27 @@ describe('WebSocket handshake authentication', () => {
   let port: number;
   const openSockets: WebSocket[] = [];
 
+  // Active sessions, keyed by id, with their owning userId (undefined = legacy).
+  const activeSessions: Record<string, { sessionId: string; userId?: string }> = {};
+  // Sessions only present in persistent storage.
+  const storedSessions: Record<string, { sessionId: string; userId?: string }> = {};
+  let restoreSession: jest.Mock;
+
   const start = async (config: WebSocketRateLimitConfig = testConfig()) => {
+    for (const k of Object.keys(activeSessions)) delete activeSessions[k];
+    for (const k of Object.keys(storedSessions)) delete storedSessions[k];
+    activeSessions['session-1'] = { sessionId: 'session-1', userId: 'user-123' };
+    activeSessions['session-2'] = { sessionId: 'session-2', userId: 'user-456' };
+    activeSessions['session-legacy'] = { sessionId: 'session-legacy' };
+    restoreSession = jest.fn();
     const sessionService = {
-      getSession: jest.fn(async (sessionId: string) => ({ sessionId })),
-      restoreSession: jest.fn(),
+      getSession: jest.fn(async (sessionId: string) => activeSessions[sessionId] ?? null),
+      restoreSession,
       processMessageStreaming: jest.fn(),
       handleAudioAcknowledgment: jest.fn(),
     } as unknown as SessionService;
     const userSessionStorage = {
-      findSessionBySessionId: jest.fn(async () => null),
+      findSessionBySessionId: jest.fn(async (sessionId: string) => storedSessions[sessionId] ?? null),
     } as unknown as UserSessionStorage;
 
     const limiter = new WebSocketRateLimiter(config, Date.now, { pruneIntervalMs: 0 });
@@ -147,9 +159,9 @@ describe('WebSocket handshake authentication', () => {
     });
 
   /** Connect with the ws client and resolve once connection_established arrives. */
-  const connect = (query: string) =>
+  const connect = (query: string, sessionId = 'session-1') =>
     new Promise<WebSocket>((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/session-1${query}`);
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}${query}`);
       openSockets.push(ws);
       ws.on('message', raw => {
         if (JSON.parse(raw.toString()).type === WebSocketMessageType.CONNECTION_ESTABLISHED) {
@@ -220,7 +232,7 @@ describe('WebSocket handshake authentication', () => {
     await start();
     const ws = await connect(`?token=${makeToken()}`);
     expect(ws.readyState).toBe(WebSocket.OPEN);
-    const ws2 = await connect(`?access_token=${makeToken({ sub: 'user-456' })}`);
+    const ws2 = await connect(`?access_token=${makeToken({ sub: 'user-456' })}`, 'session-2');
     expect(ws2.readyState).toBe(WebSocket.OPEN);
   });
 
@@ -231,5 +243,69 @@ describe('WebSocket handshake authentication', () => {
     const limited = await rawHandshake(`/ws/sessions/session-1?token=${makeToken()}`);
     expect(limited.statusLine).toBe('HTTP/1.1 429 Too Many Requests');
     expect(limited.headers).toMatch(/^Retry-After: \d+$/m);
+  });
+
+  describe('session ownership', () => {
+    /** Connect and resolve with the close code the server sent (never established). */
+    const connectExpectClose = (query: string, sessionId: string) =>
+      new Promise<number>((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}${query}`);
+        openSockets.push(ws);
+        ws.on('message', raw => {
+          if (JSON.parse(raw.toString()).type === WebSocketMessageType.CONNECTION_ESTABLISHED) {
+            reject(new Error('connection was established'));
+          }
+        });
+        ws.on('close', code => resolve(code));
+        ws.on('error', reject);
+      });
+
+    it('closes a non-owner with 1008 and leaves the owner\'s socket open', async () => {
+      await start();
+      const owner = await connect(`?token=${makeToken({ sub: 'user-123' })}`);
+      let ownerClosed = false;
+      owner.on('close', () => {
+        ownerClosed = true;
+      });
+
+      const code = await connectExpectClose(`?token=${makeToken({ sub: 'user-456' })}`, 'session-1');
+      await new Promise(r => setTimeout(r, 100));
+
+      expect(code).toBe(1008);
+      expect(ownerClosed).toBe(false);
+      expect(owner.readyState).toBe(WebSocket.OPEN);
+    });
+
+    it('closes with 1008 for an unknown session id', async () => {
+      await start();
+      const code = await connectExpectClose(`?token=${makeToken()}`, 'session-missing');
+      expect(code).toBe(1008);
+    });
+
+    it('denies a legacy session that has no userId', async () => {
+      await start();
+      const code = await connectExpectClose(`?token=${makeToken()}`, 'session-legacy');
+      expect(code).toBe(1008);
+    });
+
+    it('does not restore a stored session for a non-owner, and restores it for the owner', async () => {
+      await start();
+      storedSessions['session-stored'] = { sessionId: 'session-stored', userId: 'user-123' };
+
+      const code = await connectExpectClose(`?token=${makeToken({ sub: 'user-456' })}`, 'session-stored');
+      expect(code).toBe(1008);
+      expect(restoreSession).not.toHaveBeenCalled();
+
+      await connect(`?token=${makeToken({ sub: 'user-123' })}`, 'session-stored');
+      expect(restoreSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('denies a stored session with no userId without restoring it', async () => {
+      await start();
+      storedSessions['session-stored-legacy'] = { sessionId: 'session-stored-legacy' };
+      const code = await connectExpectClose(`?token=${makeToken()}`, 'session-stored-legacy');
+      expect(code).toBe(1008);
+      expect(restoreSession).not.toHaveBeenCalled();
+    });
   });
 });

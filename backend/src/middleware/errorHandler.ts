@@ -8,24 +8,17 @@ import {
   ServiceException,
 } from '@group-chat-ai/shared';
 import { createLogger } from '../config/logger';
+import { pathOnly } from '../config/security';
 
 const logger = createLogger();
 
 export function errorHandler(error: Error, req: Request, res: Response, _next: NextFunction): void {
-  logger.error('Error occurred:', {
-    error: error.message,
-    stack: error.stack,
-    url: req.url,
-    originalUrl: req.originalUrl,
+  // Log the error class and the route only. Messages, stacks, bodies and query
+  // strings can contain conversation text or tokens.
+  logger.error('Error occurred', {
+    errorClass: error?.constructor?.name ?? 'Error',
     method: req.method,
-    body: req.body,
-    params: req.params,
-    query: req.query,
-    headers: {
-      'user-agent': req.get('User-Agent'),
-      'authorization': req.get('Authorization') ? '[PRESENT]' : '[NOT_SET]',
-      'content-type': req.get('Content-Type'),
-    },
+    path: pathOnly(req.originalUrl || req.url),
   });
 
   // Handle known error types

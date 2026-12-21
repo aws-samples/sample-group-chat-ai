@@ -4,6 +4,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import { createLogger } from '../config/logger';
+import { assertAuthConfig, pathOnly } from '../config/security';
 
 const logger = createLogger();
 
@@ -27,19 +28,14 @@ declare module 'express-serve-static-core' {
 
 /**
  * When AUTH_DISABLED === 'true' the API skips token verification. This exists
- * ONLY for local development against the in-memory fallback store, and is
- * explicitly refused when NODE_ENV === 'production' so it can never weaken a
- * deployed environment. Everywhere else the default is fail-closed.
+ * ONLY for local development against the in-memory fallback store, and
+ * assertAuthConfig refuses it in production and on any non-loopback HOST, so it
+ * can never weaken a deployed environment. Everywhere else the default is
+ * fail-closed.
  */
 function isAuthDisabled(): boolean {
-  const disabled = process.env.AUTH_DISABLED === 'true';
-  if (disabled && process.env.NODE_ENV === 'production') {
-    throw new Error(
-      'AUTH_DISABLED=true is not permitted when NODE_ENV=production. ' +
-        'Authentication cannot be turned off in production.'
-    );
-  }
-  return disabled;
+  assertAuthConfig();
+  return process.env.AUTH_DISABLED === 'true';
 }
 
 let verifier: ReturnType<typeof CognitoJwtVerifier.create> | null = null;
@@ -164,7 +160,7 @@ export async function authMiddleware(
     next();
   } catch (error) {
     logger.warn('Rejected request with invalid token', {
-      path: req.originalUrl,
+      path: pathOnly(req.originalUrl),
       reason: error instanceof Error ? error.message : 'unknown',
     });
     res.status(401).json({
@@ -221,7 +217,7 @@ export function requireSelf(req: Request, res: Response, next: NextFunction): vo
     logger.warn('Rejected cross-user access attempt', {
       authenticatedSub: req.auth.sub,
       requestedUserId: pathUserId,
-      path: req.originalUrl,
+      path: pathOnly(req.originalUrl),
     });
     res.status(403).json({
       error: 'Forbidden',

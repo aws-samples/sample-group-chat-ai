@@ -6,7 +6,6 @@ import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
-import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as cr from 'aws-cdk-lib/custom-resources';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
@@ -16,7 +15,7 @@ import path from 'path';
 import fs from 'fs';
 import { execSync } from 'child_process';
 import { CustomDomainConfig } from '../bin/config-loader';
-import { ORIGIN_VERIFY_HEADER, originVerifySecretName } from './group-chat-ai-stack';
+import { ORIGIN_VERIFY_HEADER, originVerifySecretName, originVerifyValue } from './group-chat-ai-stack';
 
 export interface GroupChatAIFrontendStackProps extends cdk.StackProps {
   environment: string;
@@ -77,17 +76,11 @@ export class GroupChatAIFrontendStack extends cdk.Stack {
 
     // Secret created by the backend stack; the ALB only forwards requests that
     // carry this value in the x-origin-verify header.
-    const originVerifySecret = secretsmanager.Secret.fromSecretNameV2(
-      this,
-      'OriginVerifySecret',
-      originVerifySecretName(environment)
-    );
-
     const apiOrigin = new origins.HttpOrigin(albDnsName, {
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY,
       httpPort: 80,
       customHeaders: {
-        [ORIGIN_VERIFY_HEADER]: originVerifySecret.secretValue.unsafeUnwrap(),
+        [ORIGIN_VERIFY_HEADER]: originVerifyValue(this, originVerifySecretName(environment)),
       },
     });
 

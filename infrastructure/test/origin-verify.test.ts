@@ -11,16 +11,19 @@ const env = { account: '123456789012', region: 'us-west-2' };
 let backend: Template;
 let frontend: Template;
 
-beforeAll(() => {
-  const app = new cdk.App();
+function synth(context?: Record<string, string>): { backend: Template; frontend: Template } {
+  const app = new cdk.App({ context });
   const backendStack = new GroupChatAIStack(app, 'Backend', { env, environment: 'dev' });
   const frontendStack = new GroupChatAIFrontendStack(app, 'Frontend', {
     env,
     environment: 'dev',
     albDnsName: backendStack.service.loadBalancer.loadBalancerDnsName,
   });
-  backend = Template.fromStack(backendStack);
-  frontend = Template.fromStack(frontendStack);
+  return { backend: Template.fromStack(backendStack), frontend: Template.fromStack(frontendStack) };
+}
+
+beforeAll(() => {
+  ({ backend, frontend } = synth());
 });
 
 describe('ALB origin verification', () => {
@@ -75,12 +78,16 @@ describe('ALB origin verification', () => {
     expect(Object.keys(rules)).toHaveLength(1);
   });
 
-  test('the ALB security group still admits only the CloudFront prefix list', () => {
+  test('the ALB security group admits exactly one ingress rule, from the CloudFront prefix list', () => {
     const sgs = backend.findResources('AWS::EC2::SecurityGroup');
     for (const sg of Object.values(sgs)) {
       expect(JSON.stringify((sg as any).Properties.SecurityGroupIngress ?? [])).not.toContain('0.0.0.0/0');
     }
-    backend.hasResourceProperties('AWS::EC2::SecurityGroupIngress', Match.objectLike({ SourcePrefixListId: Match.anyValue() }));
+    const prefixIngress = backend.findResources('AWS::EC2::SecurityGroupIngress', {
+      Properties: { SourcePrefixListId: Match.anyValue() },
+    });
+    expect(Object.keys(prefixIngress)).toHaveLength(1);
+    backend.hasResourceProperties('AWS::EC2::SecurityGroupIngress', { FromPort: 80, ToPort: 80, IpProtocol: 'tcp' });
   });
 });
 
@@ -103,5 +110,25 @@ describe('CloudFront origin header', () => {
         ]),
       },
     });
+  });
+});
+
+describe('rotation', () => {
+  const dump = (t: Template, type: string) => JSON.stringify(Object.values(t.findResources(type)));
+  const VERSION = 'a1b2c3d4-0000-1111-2222-333344445555';
+
+  test('without a version id the reference is unversioned', () => {
+    expect(dump(backend, 'AWS::ElasticLoadBalancingV2::ListenerRule')).toContain(':SecretString:::}}');
+  });
+
+  test('originVerifyVersionId changes both the listener rule and the CloudFront header', () => {
+    const pinned = synth({ originVerifyVersionId: VERSION });
+    for (const [base, next, type] of [
+      [backend, pinned.backend, 'AWS::ElasticLoadBalancingV2::ListenerRule'],
+      [frontend, pinned.frontend, 'AWS::CloudFront::Distribution'],
+    ] as const) {
+      expect(dump(next, type)).toContain(VERSION);
+      expect(dump(next, type)).not.toBe(dump(base, type));
+    }
   });
 });

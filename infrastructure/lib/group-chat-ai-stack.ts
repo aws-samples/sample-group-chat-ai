@@ -42,6 +42,20 @@ export const ORIGIN_VERIFY_HEADER = 'x-origin-verify';
 export const originVerifySecretName = (environment: string): string =>
   `group-chat-ai/${environment}/origin-verify`;
 
+/**
+ * Header value as a Secrets Manager dynamic reference. CloudFormation resolves a
+ * dynamic reference only when the resource using it is updated, so a changed
+ * secret value alone does not reach the listener rule or the distribution.
+ * Setting the CDK context value `originVerifyVersionId` to the secret's new
+ * version id (printed by the put-secret-value command) pins the reference,
+ * which changes both templates and forces both resources to update.
+ */
+export function originVerifyValue(scope: Construct, secretIdOrArn: string): string {
+  const raw: unknown = scope.node.tryGetContext('originVerifyVersionId');
+  const versionId = typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : undefined;
+  return cdk.SecretValue.secretsManager(secretIdOrArn, { versionId }).unsafeUnwrap();
+}
+
 export interface GroupChatAIStackProps extends cdk.StackProps {
   environment: string;
   frontendDomain?: string;
@@ -671,9 +685,11 @@ export class GroupChatAIStack extends cdk.Stack {
     // origin request. The prefix list above covers every CloudFront distribution,
     // so the header is what ties the ALB to this deployment's distribution.
     // The listener's default action answers 403; the rule below forwards.
-    // The frontend stack reads the same secret by name (ORIGIN_VERIFY_SECRET_NAME).
-    // shortcut: the value is resolved at deploy time, so rotate by updating the
-    // secret and redeploying both stacks; a brief 403 window is expected.
+    // The frontend stack reads the same secret by name (originVerifySecretName).
+    // shortcut: the value is resolved at deploy time and only re-resolved when a
+    // template changes, so rotation is manual: put a new secret value, then
+    // redeploy both stacks with context originVerifyVersionId set to its version
+    // id (see originVerifyValue). Automatic rotation would need a rotation Lambda.
     const originVerifySecret = new secretsmanager.Secret(this, 'OriginVerifySecret', {
       secretName: originVerifySecretName(environment),
       description: 'Value of the X-Origin-Verify header that CloudFront sends to the load balancer',
@@ -685,7 +701,7 @@ export class GroupChatAIStack extends cdk.Stack {
     addNagSuppressions(originVerifySecret, [
       {
         id: 'AwsSolutions-SMG4',
-        reason: 'The secret is a shared header value resolved at deploy time; rotating it requires a redeploy of both stacks, so automatic rotation is not configured'
+        reason: 'The secret is a shared header value resolved at deploy time; rotating it is a manual step (new secret version, then redeploy both stacks with originVerifyVersionId set), so automatic rotation is not configured'
       }
     ]);
     const cfnListener = this.service.listener.node.defaultChild as elbv2.CfnListener;
@@ -703,7 +719,7 @@ export class GroupChatAIStack extends cdk.Stack {
       listener: this.service.listener,
       priority: 1,
       conditions: [
-        elbv2.ListenerCondition.httpHeader(ORIGIN_VERIFY_HEADER, [originVerifySecret.secretValue.unsafeUnwrap()]),
+        elbv2.ListenerCondition.httpHeader(ORIGIN_VERIFY_HEADER, [originVerifyValue(this, originVerifySecret.secretArn)]),
       ],
       action: elbv2.ListenerAction.forward([this.service.targetGroup]),
     });

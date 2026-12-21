@@ -26,7 +26,7 @@ function loggedText(): string {
   );
 }
 
-describe('request and error logging (GC-4)', () => {
+describe('request and error logging', () => {
   let server: http.Server;
   let consoleSpy: jest.SpyInstance;
 

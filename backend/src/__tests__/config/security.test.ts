@@ -24,7 +24,7 @@ describe('isLoopbackHost', () => {
   });
 });
 
-describe('assertAuthConfig (GC-5)', () => {
+describe('assertAuthConfig', () => {
   it('allows auth enabled on any host', () => {
     expect(() => assertAuthConfig({ HOST: '0.0.0.0' })).not.toThrow();
     expect(() => assertAuthConfig({ AUTH_DISABLED: 'false', HOST: '0.0.0.0' })).not.toThrow();
@@ -62,7 +62,7 @@ describe('assertAuthConfig (GC-5)', () => {
   });
 });
 
-describe('CORS allowlist (GC-6)', () => {
+describe('CORS allowlist', () => {
   it('rejects a wildcard origin', () => {
     expect(() => getAllowedOrigins({ CORS_ORIGIN: '*' })).toThrow(/explicit origins/);
     expect(() => getAllowedOrigins({ CORS_ORIGIN: 'https://a.example, *' })).toThrow();
@@ -124,7 +124,7 @@ describe('CORS allowlist (GC-6)', () => {
   });
 });
 
-describe('API docs exposure (GC-9)', () => {
+describe('API docs exposure', () => {
   it('is served on loopback and when HOST is unset', () => {
     expect(shouldServeApiDocs({ HOST: '127.0.0.1' })).toBe(true);
     expect(shouldServeApiDocs({})).toBe(true);

@@ -15,6 +15,7 @@ import { Platform } from 'aws-cdk-lib/aws-ecr-assets';
 import { addNagSuppressions } from './nag-suppressions';
 import { Construct } from 'constructs';
 import { getConfigLoader } from '../bin/config-loader';
+import { bedrockInvokeResources } from './bedrock-resources';
 
 /**
  * Read a boolean CDK context value. `-c key=true` arrives as the string
@@ -33,6 +34,34 @@ function parseBooleanContext(scope: Construct, key: string, defaultValue: boolea
     return false;
   }
   throw new Error(`CDK context "${key}" must be true or false, got: ${JSON.stringify(raw)}`);
+}
+
+const DEFAULT_PERSONA_MODEL = 'us.anthropic.claude-sonnet-5-5';
+const DEFAULT_ROUTING_MODEL = 'us.anthropic.claude-haiku-5-5';
+
+/**
+ * Origins allowed to upload to the file bucket from a browser.
+ *
+ * Use `-c fileUploadOrigins=https://app.example.com,https://other.example.com`
+ * to set them explicitly. Otherwise the custom domain from config.json is used.
+ * shortcut: with neither, the CloudFront domain of the site is not known when
+ * this stack is created (the frontend stack depends on this one), so the
+ * allowance is limited to CloudFront-hosted sites instead of one exact origin.
+ * Set a custom domain or fileUploadOrigins to pin it exactly.
+ */
+function fileUploadOrigins(scope: Construct, environment: string): string[] {
+  const raw: unknown = scope.node.tryGetContext('fileUploadOrigins');
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const origins = raw.split(',').map(o => o.trim().replace(/\/+$/, '')).filter(Boolean);
+    for (const origin of origins) {
+      if (origin.includes('*') || !/^https?:\/\/[^/]+$/.test(origin)) {
+        throw new Error(`CDK context "fileUploadOrigins" must list explicit origins like https://app.example.com, got: ${origin}`);
+      }
+    }
+    return origins;
+  }
+  const domain = getConfigLoader().getCustomDomainConfig(environment)?.domainName;
+  return [domain ? `https://${domain}` : 'https://*.cloudfront.net'];
 }
 
 /** Header CloudFront adds to origin requests; the ALB listener rule requires it. */
@@ -203,12 +232,14 @@ export class GroupChatAIStack extends cdk.Stack {
       autoDeleteObjects: environment !== 'prod',
     });
 
-    // Add CORS configuration for file uploads
+    // Browsers upload files straight to this bucket with a presigned PUT, so it
+    // needs CORS for the site that hosts the app and nothing else. Only PUT and
+    // the Content-Type header are used by the upload.
+    const siteOrigins = fileUploadOrigins(this, environment);
     fileStorageBucket.addCorsRule({
-      allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.PUT, s3.HttpMethods.POST, s3.HttpMethods.HEAD],
-      allowedOrigins: ['*'], // Will be restricted to frontend domain in production
-      allowedHeaders: ['*'],
-      exposedHeaders: ['ETag'],
+      allowedMethods: [s3.HttpMethods.PUT],
+      allowedOrigins: siteOrigins,
+      allowedHeaders: ['Content-Type'],
       maxAge: 3000,
     });
 
@@ -392,29 +423,58 @@ export class GroupChatAIStack extends cdk.Stack {
       ],
     }));
 
-    // Add permissions for Amazon Bedrock model invocation. The resource is a
-    // wildcard because persona and routing models are configurable (SSM).
-    const bedrockPolicyStatement = new iam.PolicyStatement({
-      effect: iam.Effect.ALLOW,
-      actions: [
-        'bedrock:InvokeModel',
-        'bedrock:InvokeModelWithResponseStream',
-      ],
-      resources: [
-        `*`,
-      ],
-    });
-    taskRole.addToPolicy(bedrockPolicyStatement);
+    // Model configuration comes from config.json (or the defaults). The same
+    // IDs are written to Parameter Store below, so the task role is scoped to
+    // exactly the models the service is configured to call. Changing a model
+    // means changing the config and redeploying, which updates this policy.
+    const configLoader = getConfigLoader();
+    const modelConfig = configLoader.getModelConfig(environment);
+    const personaModelId = modelConfig.personaModel || DEFAULT_PERSONA_MODEL;
+    const routingModelId = modelConfig.routingModel || DEFAULT_ROUTING_MODEL;
 
-    // Add permissions for Amazon Polly Text-to-Speech (with specific voices)
-    const pollyPolicyStatement = new iam.PolicyStatement({
+    // Only models served through Bedrock need Bedrock permissions.
+    const bedrockModelIds = [
+      (modelConfig.llmProvider || 'bedrock') === 'bedrock' ? personaModelId : '',
+      (modelConfig.routingProvider || 'bedrock') === 'bedrock' ? routingModelId : '',
+    ];
+    const bedrockResources = bedrockInvokeResources(bedrockModelIds, this.region, this.account);
+    const bedrockActions = ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'];
+
+    // Inference profiles in this account and Region.
+    if (bedrockResources.profileArns.length > 0) {
+      taskRole.addToPolicy(new iam.PolicyStatement({
+        effect: iam.Effect.ALLOW,
+        actions: bedrockActions,
+        resources: bedrockResources.profileArns,
+      }));
+      // The models behind a cross-Region profile, usable only through that profile.
+      taskRole.addToPolicy(new iam.PolicyStatement({
+        effect: iam.Effect.ALLOW,
+        actions: bedrockActions,
+        resources: bedrockResources.viaProfileModelArns,
+        conditions: {
+          ArnLike: { 'bedrock:InferenceProfileArn': bedrockResources.profileArns },
+        },
+      }));
+    }
+    // Models configured by foundation model ID (no inference profile).
+    if (bedrockResources.directModelArns.length > 0) {
+      taskRole.addToPolicy(new iam.PolicyStatement({
+        effect: iam.Effect.ALLOW,
+        actions: bedrockActions,
+        resources: bedrockResources.directModelArns,
+      }));
+    }
+
+    // Polly speech synthesis. SynthesizeSpeech is the only Polly action the
+    // service calls. It has no resource-level scoping for plain synthesis, so
+    // the resource stays `*` and the Region is pinned instead.
+    taskRole.addToPolicy(new iam.PolicyStatement({
       effect: iam.Effect.ALLOW,
-      actions: [
-        'polly:SynthesizeSpeech',
-      ],
-      resources: ['*'], // Polly SynthesizeSpeech is not resource-specific but we limit actions
-    });
-    taskRole.addToPolicy(pollyPolicyStatement);
+      actions: ['polly:SynthesizeSpeech'],
+      resources: ['*'],
+      conditions: { StringEquals: { 'aws:RequestedRegion': this.region } },
+    }));
 
     // Add permissions for DynamoDB user sessions table
     const dynamodbPolicyStatement = new iam.PolicyStatement({
@@ -460,18 +520,13 @@ export class GroupChatAIStack extends cdk.Stack {
       [
         {
           id: 'AwsSolutions-IAM5',
-          reason: 'Polly SynthesizeSpeech requires wildcard resource as it is not resource-specific by AWS design',
+          reason: 'polly:SynthesizeSpeech does not support resource-level scoping for plain synthesis (no lexicons); the action is the only Polly action granted and the policy is limited to the stack Region',
           appliesTo: ['Resource::*'],
         },
         {
           id: 'AwsSolutions-IAM5',
-          reason: 'Bedrock foundation models require wildcard access as specific model ARNs are not predictable and AWS Bedrock service design requires wildcard for foundation-model access',
-          appliesTo: [`Resource::arn:aws:bedrock:*`],
-        },
-        {
-          id: 'AwsSolutions-IAM5',
-          reason: 'Bedrock inference profiles require wildcard access as profile ARNs are dynamically generated and AWS Bedrock service design requires wildcard for inference-profile access',
-          appliesTo: [`Resource::arn:aws:bedrock:${this.region}:${this.account}:inference-profile/*`],
+          reason: 'Cross-Region inference profiles route to the same foundation model in several Regions, so the Region segment of the model ARN is a wildcard; the model name is fixed and the statement is conditioned on the configured inference profile ARN',
+          appliesTo: bedrockResources.viaProfileModelArns.map(arn => `Resource::${arn}`),
         },
         {
           id: 'AwsSolutions-IAM5',
@@ -497,9 +552,6 @@ export class GroupChatAIStack extends cdk.Stack {
 
 
 
-    // Get model configuration from config.json or use defaults
-    const configLoader = getConfigLoader();
-    const modelConfig = configLoader.getModelConfig(environment);
 
     if(!modelConfig.llmProvider){
       console.log('llmProvider not set')
@@ -524,14 +576,14 @@ export class GroupChatAIStack extends cdk.Stack {
 
     new ssm.StringParameter(this, 'PersonaModelParameter', {
       parameterName: `/group-chat-ai/${environment}/persona-model`,
-      stringValue: modelConfig.personaModel || 'us.anthropic.claude-sonnet-5-5',
+      stringValue: personaModelId,
       description: `Persona Model configuration for Group Chat AI ${environment} environment`,
       tier: ssm.ParameterTier.STANDARD,
     });
 
     new ssm.StringParameter(this, 'RoutingModelParameter', {
       parameterName: `/group-chat-ai/${environment}/routing-model`,
-      stringValue: modelConfig.routingModel || 'us.anthropic.claude-haiku-5-5',
+      stringValue: routingModelId,
       description: `Routing Model configuration for Group Chat AI ${environment} environment`,
       tier: ssm.ParameterTier.STANDARD,
     });

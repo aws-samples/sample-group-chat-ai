@@ -523,11 +523,15 @@ export class GroupChatAIStack extends cdk.Stack {
           reason: 'polly:SynthesizeSpeech does not support resource-level scoping for plain synthesis (no lexicons); the action is the only Polly action granted and the policy is limited to the stack Region',
           appliesTo: ['Resource::*'],
         },
-        {
-          id: 'AwsSolutions-IAM5',
-          reason: 'Cross-Region inference profiles route to the same foundation model in several Regions, so the Region segment of the model ARN is a wildcard; the model name is fixed and the statement is conditioned on the configured inference profile ARN',
-          appliesTo: bedrockResources.viaProfileModelArns.map(arn => `Resource::${arn}`),
-        },
+        // Only when a cross-Region profile is configured. With no appliesTo the
+        // helper would acknowledge every IAM5 finding on the role.
+        ...(bedrockResources.viaProfileModelArns.length > 0
+          ? [{
+              id: 'AwsSolutions-IAM5',
+              reason: 'Cross-Region inference profiles route to the same foundation model in several Regions, so the Region segment of the model ARN is a wildcard; the model name is fixed and the statement is conditioned on the configured inference profile ARN',
+              appliesTo: bedrockResources.viaProfileModelArns.map(arn => `Resource::${arn}`),
+            }]
+          : []),
         {
           id: 'AwsSolutions-IAM5',
           reason: 'Full access to user session table and index',

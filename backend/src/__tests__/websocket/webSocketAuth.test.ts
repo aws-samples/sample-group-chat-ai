@@ -133,7 +133,7 @@ describe('WebSocket handshake authentication', () => {
    * written, the way a load balancer sees it. This is what proves the status
    * line is valid HTTP rather than a WebSocket close code.
    */
-  const rawHandshake = (path: string) =>
+  const rawHandshake = (path: string, token?: string) =>
     new Promise<HandshakeResult>((resolve, reject) => {
       const socket = net.connect(port, '127.0.0.1', () => {
         socket.write(
@@ -142,7 +142,9 @@ describe('WebSocket handshake authentication', () => {
             'Upgrade: websocket\r\n' +
             'Connection: Upgrade\r\n' +
             'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
-            'Sec-WebSocket-Version: 13\r\n\r\n'
+            'Sec-WebSocket-Version: 13\r\n' +
+            (token === undefined ? '' : `Sec-WebSocket-Protocol: groupchat.v1, bearer.${token}\r\n`) +
+            '\r\n'
         );
       });
       let data = '';
@@ -159,9 +161,9 @@ describe('WebSocket handshake authentication', () => {
     });
 
   /** Connect with the ws client and resolve once connection_established arrives. */
-  const connect = (query: string, sessionId = 'session-1') =>
+  const connect = (token: string, sessionId = 'session-1') =>
     new Promise<WebSocket>((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}${query}`);
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}`, ['groupchat.v1', `bearer.${token}`]);
       openSockets.push(ws);
       ws.on('message', raw => {
         if (JSON.parse(raw.toString()).type === WebSocketMessageType.CONNECTION_ESTABLISHED) {
@@ -192,64 +194,103 @@ describe('WebSocket handshake authentication', () => {
 
   it('rejects an empty token with 401', async () => {
     await start();
-    expectUnauthorized(await rawHandshake('/ws/sessions/session-1?token='));
+    expectUnauthorized(await rawHandshake('/ws/sessions/session-1', ''));
   });
 
   it('rejects a malformed token with 401', async () => {
     await start();
-    expectUnauthorized(await rawHandshake('/ws/sessions/session-1?token=not-a-jwt'));
-    expectUnauthorized(await rawHandshake('/ws/sessions/session-1?token=a.b.c'));
+    expectUnauthorized(await rawHandshake('/ws/sessions/session-1', 'not-a-jwt'));
+    expectUnauthorized(await rawHandshake('/ws/sessions/session-1', 'a.b.c'));
   });
 
   it('rejects an expired token with 401', async () => {
     await start();
     const now = Math.floor(Date.now() / 1000);
     const expired = makeToken({ iat: now - 7200, exp: now - 3600 });
-    expectUnauthorized(await rawHandshake(`/ws/sessions/session-1?token=${expired}`));
+    expectUnauthorized(await rawHandshake('/ws/sessions/session-1', expired));
   });
 
   it('rejects a token with a bad signature with 401', async () => {
     await start();
     const forged = makeToken({}, impostorKey.privateKey);
-    expectUnauthorized(await rawHandshake(`/ws/sessions/session-1?token=${forged}`));
+    expectUnauthorized(await rawHandshake('/ws/sessions/session-1', forged));
   });
 
   it('rejects an ID token or a token for another client with 401', async () => {
     await start();
     const idToken = makeToken({ token_use: 'id' });
     const otherClient = makeToken({ client_id: 'some-other-client' });
-    expectUnauthorized(await rawHandshake(`/ws/sessions/session-1?token=${idToken}`));
-    expectUnauthorized(await rawHandshake(`/ws/sessions/session-1?access_token=${otherClient}`));
+    expectUnauthorized(await rawHandshake('/ws/sessions/session-1', idToken));
+    expectUnauthorized(await rawHandshake('/ws/sessions/session-1', otherClient));
   });
 
   it('rejects a bad session path with 400, not a WebSocket close code', async () => {
     await start();
-    const result = await rawHandshake(`/ws/not-a-session?token=${makeToken()}`);
+    const result = await rawHandshake('/ws/not-a-session', makeToken());
     expect(result.statusLine).toBe('HTTP/1.1 400 Bad Request');
   });
 
-  it('still connects with a valid access token (token and access_token params)', async () => {
+  it('connects with a valid access token in Sec-WebSocket-Protocol and echoes only the subprotocol', async () => {
     await start();
-    const ws = await connect(`?token=${makeToken()}`);
+    const token = makeToken();
+    const ws = await connect(token);
     expect(ws.readyState).toBe(WebSocket.OPEN);
-    const ws2 = await connect(`?access_token=${makeToken({ sub: 'user-456' })}`, 'session-2');
+    expect(ws.protocol).toBe('groupchat.v1');
+    expect(ws.protocol).not.toContain(token);
+    const ws2 = await connect(makeToken({ sub: 'user-456' }), 'session-2');
     expect(ws2.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('rejects a token in the query string, even a valid one', async () => {
+    await start();
+    const token = makeToken();
+    expectUnauthorized(await rawHandshake(`/ws/sessions/session-1?token=${token}`));
+    expectUnauthorized(await rawHandshake(`/ws/sessions/session-1?access_token=${token}`));
+    expectUnauthorized(await rawHandshake(`/ws/sessions/session-1?token=${token}`, token));
+  });
+
+  it('rejects a protocol header that carries no bearer entry', async () => {
+    await start();
+    const result = await new Promise<HandshakeResult>((resolve, reject) => {
+      const socket = net.connect(port, '127.0.0.1', () => {
+        socket.write(
+          'GET /ws/sessions/session-1 HTTP/1.1\r\n' +
+            `Host: 127.0.0.1:${port}\r\n` +
+            'Upgrade: websocket\r\nConnection: Upgrade\r\n' +
+            'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n' +
+            'Sec-WebSocket-Version: 13\r\n' +
+            'Sec-WebSocket-Protocol: groupchat.v1\r\n\r\n'
+        );
+      });
+      let data = '';
+      socket.on('data', chunk => {
+        data += chunk.toString();
+        const end = data.indexOf('\r\n\r\n');
+        if (end !== -1) {
+          socket.destroy();
+          const [statusLine, ...headerLines] = data.slice(0, end).split('\r\n');
+          resolve({ statusLine, headers: headerLines.join('\n') });
+        }
+      });
+      socket.on('error', reject);
+    });
+    expectUnauthorized(result);
   });
 
   it('keeps the per-IP handshake limit ahead of token verification', async () => {
     await start(testConfig({ handshake: { max: 2, windowMs: 60_000, maxKeys: 1000 } }));
-    expectUnauthorized(await rawHandshake('/ws/sessions/session-1?token=bad'));
-    expectUnauthorized(await rawHandshake('/ws/sessions/session-1?token=bad'));
-    const limited = await rawHandshake(`/ws/sessions/session-1?token=${makeToken()}`);
+    expectUnauthorized(await rawHandshake('/ws/sessions/session-1', 'bad'));
+    expectUnauthorized(await rawHandshake('/ws/sessions/session-1', 'bad'));
+    const limited = await rawHandshake('/ws/sessions/session-1', makeToken());
     expect(limited.statusLine).toBe('HTTP/1.1 429 Too Many Requests');
     expect(limited.headers).toMatch(/^Retry-After: \d+$/m);
   });
 
   describe('session ownership', () => {
     /** Connect and resolve with the close code the server sent (never established). */
-    const connectExpectClose = (query: string, sessionId: string) =>
+    const connectExpectClose = (token: string, sessionId: string) =>
       new Promise<number>((resolve, reject) => {
-        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}${query}`);
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}`, ['groupchat.v1', `bearer.${token}`]);
         openSockets.push(ws);
         ws.on('message', raw => {
           if (JSON.parse(raw.toString()).type === WebSocketMessageType.CONNECTION_ESTABLISHED) {
@@ -262,13 +303,13 @@ describe('WebSocket handshake authentication', () => {
 
     it('closes a non-owner with 1008 and leaves the owner\'s socket open', async () => {
       await start();
-      const owner = await connect(`?token=${makeToken({ sub: 'user-123' })}`);
+      const owner = await connect(makeToken({ sub: 'user-123' }));
       let ownerClosed = false;
       owner.on('close', () => {
         ownerClosed = true;
       });
 
-      const code = await connectExpectClose(`?token=${makeToken({ sub: 'user-456' })}`, 'session-1');
+      const code = await connectExpectClose(makeToken({ sub: 'user-456' }), 'session-1');
       await new Promise(r => setTimeout(r, 100));
 
       expect(code).toBe(1008);
@@ -278,13 +319,13 @@ describe('WebSocket handshake authentication', () => {
 
     it('closes with 1008 for an unknown session id', async () => {
       await start();
-      const code = await connectExpectClose(`?token=${makeToken()}`, 'session-missing');
+      const code = await connectExpectClose(makeToken(), 'session-missing');
       expect(code).toBe(1008);
     });
 
     it('denies a legacy session that has no userId', async () => {
       await start();
-      const code = await connectExpectClose(`?token=${makeToken()}`, 'session-legacy');
+      const code = await connectExpectClose(makeToken(), 'session-legacy');
       expect(code).toBe(1008);
     });
 
@@ -292,18 +333,18 @@ describe('WebSocket handshake authentication', () => {
       await start();
       storedSessions['session-stored'] = { sessionId: 'session-stored', userId: 'user-123' };
 
-      const code = await connectExpectClose(`?token=${makeToken({ sub: 'user-456' })}`, 'session-stored');
+      const code = await connectExpectClose(makeToken({ sub: 'user-456' }), 'session-stored');
       expect(code).toBe(1008);
       expect(restoreSession).not.toHaveBeenCalled();
 
-      await connect(`?token=${makeToken({ sub: 'user-123' })}`, 'session-stored');
+      await connect(makeToken({ sub: 'user-123' }), 'session-stored');
       expect(restoreSession).toHaveBeenCalledTimes(1);
     });
 
     it('denies a stored session with no userId without restoring it', async () => {
       await start();
       storedSessions['session-stored-legacy'] = { sessionId: 'session-stored-legacy' };
-      const code = await connectExpectClose(`?token=${makeToken()}`, 'session-stored-legacy');
+      const code = await connectExpectClose(makeToken(), 'session-stored-legacy');
       expect(code).toBe(1008);
       expect(restoreSession).not.toHaveBeenCalled();
     });

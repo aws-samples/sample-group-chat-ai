@@ -42,8 +42,8 @@ export class WebSocketService {
    * Connect to WebSocket server for a specific session.
    *
    * @param accessToken Cognito access token. The browser WebSocket API cannot
-   *   set an Authorization header, so the backend reads the token from the
-   *   handshake query string. Required in deployed environments (the backend
+   *   set an Authorization header, so the token is offered as a
+   *   `bearer.<token>` subprotocol, never in the URL. Required in deployed environments (the backend
    *   fails closed); may be omitted only against a local AUTH_DISABLED backend.
    */
   connect(
@@ -64,9 +64,9 @@ export class WebSocketService {
         }
 
         // Create WebSocket connection
-        const wsUrl = this.getWebSocketUrl(sessionId, this.accessToken);
+        const wsUrl = this.getWebSocketUrl(sessionId);
         console.log('Attempting WebSocket connection to session:', sessionId);
-        this.ws = new WebSocket(wsUrl);
+        this.ws = new WebSocket(wsUrl, this.getProtocols(this.accessToken));
 
         // Set up event handlers
         this.ws.onopen = () => {
@@ -333,7 +333,16 @@ export class WebSocketService {
   /**
    * Get WebSocket URL for session
    */
-  private getWebSocketUrl(sessionId: string, accessToken?: string | null): string {
+  /**
+   * Subprotocols offered on the handshake. The browser WebSocket API cannot set
+   * an Authorization header, so the access token travels as a `bearer.<token>`
+   * subprotocol (a request header, not the URL, so it stays out of access logs).
+   */
+  private getProtocols(accessToken: string | null): string[] {
+    return accessToken ? ['groupchat.v1', `bearer.${accessToken}`] : ['groupchat.v1'];
+  }
+
+  private getWebSocketUrl(sessionId: string): string {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     let host;
     const importMeta = import.meta as { env?: Record<string, string> };
@@ -355,12 +364,7 @@ export class WebSocketService {
       host = window.location.host;
     }
 
-    // The browser WebSocket API cannot set an Authorization header, so the
-    // Cognito access token is passed on the handshake query string, which the
-    // backend verifies in verifyClient. Over wss:// this is TLS-encrypted.
-    const tokenQuery = accessToken ? `?token=${encodeURIComponent(accessToken)}` : '';
-    const url = `${protocol}//${host}/ws/sessions/${sessionId}${tokenQuery}`;
-    // Do NOT log the full URL - it carries the access token.
+    const url = `${protocol}//${host}/ws/sessions/${sessionId}`;
     console.log('WebSocket URL generated for session:', sessionId);
     return url;
   }

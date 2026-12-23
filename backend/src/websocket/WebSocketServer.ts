@@ -26,6 +26,25 @@ type VerifyClientCallback = (
   headers?: Record<string, string>
 ) => void;
 
+/** Subprotocol the server selects; the token rides alongside it as `bearer.<token>`. */
+export const WS_SUBPROTOCOL = 'groupchat.v1';
+const BEARER_PREFIX = 'bearer.';
+
+/** Pull the access token out of a Sec-WebSocket-Protocol header value, or null. */
+function extractTokenFromProtocols(header: string | string[] | undefined): string | null {
+  const value = Array.isArray(header) ? header.join(',') : header;
+  if (!value) {
+    return null;
+  }
+  for (const entry of value.split(',')) {
+    const protocol = entry.trim();
+    if (protocol.startsWith(BEARER_PREFIX) && protocol.length > BEARER_PREFIX.length) {
+      return protocol.slice(BEARER_PREFIX.length);
+    }
+  }
+  return null;
+}
+
 export class WebSocketServer {
   private wss: WebSocket.WebSocketServer;
   private webSocketController: WebSocketController;
@@ -47,6 +66,10 @@ export class WebSocketServer {
     // Create WebSocket server that shares the HTTP server
     this.wss = new WebSocket.WebSocketServer({
       server,
+      // Select only the application subprotocol. The `bearer.<token>` entry is
+      // never echoed back, so the token does not appear in the response.
+      handleProtocols: (protocols: Set<string>) =>
+        protocols.has(WS_SUBPROTOCOL) ? WS_SUBPROTOCOL : false,
       verifyClient: (
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         info: any,
@@ -101,14 +124,21 @@ export class WebSocketServer {
       return;
     }
 
+    // Tokens in the URL are never accepted: request lines end up in load
+    // balancer access logs and proxy logs. Reject outright, even when a valid
+    // token is also sent in the subprotocol header.
+    if (url.query.token !== undefined || url.query.access_token !== undefined) {
+      logger.warn('WebSocket connection rejected - token in URL', { sessionId });
+      cb(false, 401, 'Unauthorized', { 'WWW-Authenticate': 'Bearer' });
+      return;
+    }
+
     // Fail-closed authentication: the browser WebSocket API cannot set an
-    // Authorization header, so the access token is passed as the `token`
-    // query parameter (or `access_token`). verifyAccessToken enforces the
-    // same Cognito verification and AUTH_DISABLED policy as the HTTP API.
-    const token =
-      (typeof url.query.token === 'string' && url.query.token) ||
-      (typeof url.query.access_token === 'string' && url.query.access_token) ||
-      null;
+    // Authorization header, so the client offers the access token as a
+    // `bearer.<token>` entry in Sec-WebSocket-Protocol next to the real
+    // subprotocol. verifyAccessToken enforces the same Cognito verification
+    // and AUTH_DISABLED policy as the HTTP API.
+    const token = extractTokenFromProtocols(info.req.headers?.['sec-websocket-protocol']);
 
     // Local dev only (AUTH_DISABLED): the identity comes from the same
     // x-dev-user-id header the REST middleware reads.

@@ -57,9 +57,9 @@ describe('WebSocket ownership with AUTH_DISABLED', () => {
   });
 
   /** Resolves 'open' once connection_established arrives, or the close code. */
-  const attempt = (sessionId: string, headers: Record<string, string>, query = '') =>
+  const attempt = (sessionId: string, headers: Record<string, string>, token?: string, query = '') =>
     new Promise<'open' | number>((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}${query}`, { headers });
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}${query}`, token ? ['groupchat.v1', `bearer.${token}`] : [], { headers });
       openSockets.push(ws);
       ws.on('message', raw => {
         if (JSON.parse(raw.toString()).type === WebSocketMessageType.CONNECTION_ESTABLISHED) {
@@ -67,6 +67,7 @@ describe('WebSocket ownership with AUTH_DISABLED', () => {
         }
       });
       ws.on('close', code => resolve(code));
+      ws.on('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
       ws.on('error', reject);
     });
 
@@ -79,7 +80,11 @@ describe('WebSocket ownership with AUTH_DISABLED', () => {
   });
 
   it('uses local-dev-user when no header is sent, whatever the token string is', async () => {
-    expect(await attempt('default-session', {}, '?token=anything')).toBe('open');
-    expect(await attempt('dev-a-session', {}, '?token=dev-a')).toBe(1008);
+    expect(await attempt('default-session', {}, 'anything')).toBe('open');
+    expect(await attempt('dev-a-session', {}, 'dev-a')).toBe(1008);
+  });
+
+  it('rejects a token in the URL even with auth disabled', async () => {
+    expect(await attempt('default-session', {}, undefined, '?token=anything')).toBe(401);
   });
 });

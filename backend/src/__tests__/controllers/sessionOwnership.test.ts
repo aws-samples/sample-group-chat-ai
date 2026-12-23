@@ -196,7 +196,7 @@ describe('session ownership on :sessionId routes', () => {
     mockStorage.generateUploadUrl.mockResolvedValue({ fileId: 'f1', uploadUrl: 'u', expiresIn: 1, s3Key: 'k' });
     mockStorage.getFileMetadata.mockResolvedValue({ s3Key: 'k', fileName: 'a', fileType: 'text/plain', associatedPersonas: [] });
     mockStorage.fileExists.mockResolvedValue(true);
-    mockStorage.verifyUploadedObject.mockResolvedValue(undefined);
+    mockStorage.verifyUploadedObject.mockResolvedValue({ versionId: 'v1', fileType: 'text/plain' });
     mockStorage.downloadFile.mockResolvedValue(Buffer.from('x'));
     mockProcessing.processFile.mockResolvedValue({ extractedText: 't', chunks: [], tokenCount: 1 });
     mockStorage.listSessionFiles.mockResolvedValue([]);
@@ -302,6 +302,14 @@ describe('session ownership on :sessionId routes', () => {
     it('accepts a size of exactly 25MB', async () => {
       const res = await initiate({ fileName: 'a.txt', fileType: 'text/plain', fileSize: 25 * 1024 * 1024 });
       expect(res.status).toBe(200);
+    });
+
+    it('downloads and processes the verified version with the verified type', async () => {
+      mockStorage.verifyUploadedObject.mockResolvedValueOnce({ versionId: 'v-verified', fileType: 'text/csv' });
+      const res = await complete();
+      expect(res.status).toBe(200);
+      expect(mockStorage.downloadFile).toHaveBeenCalledWith('k', 'v-verified');
+      expect(mockProcessing.processFile).toHaveBeenCalledWith(expect.anything(), 'a', 'text/csv');
     });
 
     it('fails complete with 400 and never downloads when the stored object does not match', async () => {

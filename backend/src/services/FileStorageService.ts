@@ -28,6 +28,7 @@ import { FileProcessingService } from './FileProcessingService';
 import {
   MAX_UPLOAD_BYTES,
   SIGNATURE_BYTES,
+  effectiveFileType,
   matchesDeclaredType,
   sanitizeFileName,
 } from '../utils/fileUpload';
@@ -170,14 +171,19 @@ export class FileStorageService {
    * size and content type, then the leading bytes against the declared type.
    * On any mismatch the object version is deleted and a ValidationException is
    * thrown. On success the pending tag is replaced so the lifecycle rule for
-   * abandoned uploads no longer applies.
+   * abandoned uploads no longer applies. Returns the verified object version
+   * and the type to process it as; later reads must pin that version so an
+   * overwrite of the key cannot swap the content that was checked.
    */
-  async verifyUploadedObject(file: FileContext): Promise<void> {
+  async verifyUploadedObject(
+    file: FileContext
+  ): Promise<{ versionId: string | undefined; fileType: string }> {
     const head = await this.s3Client.send(
       new HeadObjectCommand({ Bucket: this.bucketName, Key: file.s3Key })
     );
 
     let reason: string | null = null;
+    let fileType = file.fileType;
     if (head.ContentLength !== file.fileSize || head.ContentLength! > MAX_UPLOAD_BYTES) {
       reason = 'Uploaded file size does not match the declared size';
     } else if (head.ContentType !== file.fileType) {
@@ -195,6 +201,7 @@ export class FileStorageService {
       if (!matchesDeclaredType(bytes, file.fileType)) {
         reason = 'Uploaded file content does not match the declared type';
       }
+      fileType = effectiveFileType(bytes, file.fileType);
     }
 
     if (reason) {
@@ -213,18 +220,21 @@ export class FileStorageService {
         Tagging: { TagSet: [{ Key: UPLOAD_TAG_KEY, Value: UPLOAD_VERIFIED }] },
       })
     );
+
+    return { versionId: head.VersionId, fileType };
   }
 
   /**
    * Download file from S3
    */
-  async downloadFile(s3Key: string): Promise<Buffer> {
+  async downloadFile(s3Key: string, versionId?: string): Promise<Buffer> {
     try {
-      logger.info('Downloading file from S3', { s3Key });
+      logger.info('Downloading file from S3', { s3Key, versionId });
 
       const command = new GetObjectCommand({
         Bucket: this.bucketName,
         Key: s3Key,
+        VersionId: versionId,
       });
 
       const response = await this.s3Client.send(command);

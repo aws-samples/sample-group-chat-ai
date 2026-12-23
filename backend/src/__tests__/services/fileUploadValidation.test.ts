@@ -10,7 +10,12 @@ import {
   PutObjectTaggingCommand,
 } from '@aws-sdk/client-s3';
 import { FileContext, FileProcessingStatus, ValidationException } from '@group-chat-ai/shared';
-import { MAX_UPLOAD_BYTES, matchesDeclaredType, sanitizeFileName } from '../../utils/fileUpload';
+import {
+  MAX_UPLOAD_BYTES,
+  effectiveFileType,
+  matchesDeclaredType,
+  sanitizeFileName,
+} from '../../utils/fileUpload';
 
 // Fake static credentials so URL signing works offline; nothing here calls AWS.
 process.env.AWS_ACCESS_KEY_ID = 'AKIDEXAMPLE';
@@ -103,6 +108,25 @@ describe('matchesDeclaredType', () => {
     expect(matchesDeclaredType(bytesOf(0x4d, 0x5a, 0x90), 'text/markdown')).toBe(false);
   });
 
+  it('accepts plain CSV text sent as application/vnd.ms-excel, and still rejects other binary content', () => {
+    const csv = Uint8Array.from(Buffer.from('a,b\n1,2\n'));
+    const xls = 'application/vnd.ms-excel';
+    expect(matchesDeclaredType(csv, xls)).toBe(true);
+    expect(matchesDeclaredType(bytesOf(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1), xls)).toBe(true);
+    expect(matchesDeclaredType(pdfBytes(), xls)).toBe(false);
+    expect(matchesDeclaredType(bytesOf(0x61, 0x00, 0x62), xls)).toBe(false);
+    expect(matchesDeclaredType(bytesOf(0x4d, 0x5a, 0x90), xls)).toBe(false);
+    // The legacy Word type has no text form.
+    expect(matchesDeclaredType(csv, 'application/msword')).toBe(false);
+  });
+
+  it('processes text sent as application/vnd.ms-excel as CSV and real spreadsheets as sent', () => {
+    const xls = 'application/vnd.ms-excel';
+    expect(effectiveFileType(Uint8Array.from(Buffer.from('a,b')), xls)).toBe('text/csv');
+    expect(effectiveFileType(bytesOf(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1), xls)).toBe(xls);
+    expect(effectiveFileType(pdfBytes(), PDF)).toBe(PDF);
+  });
+
   it('rejects an unknown declared type', () => {
     expect(matchesDeclaredType(pdfBytes(), 'image/png')).toBe(false);
   });
@@ -122,13 +146,45 @@ describe('FileStorageService.verifyUploadedObject', () => {
     s3Mock.on(GetObjectCommand).resolves({ Body: body(pdfBytes()) } as never);
     s3Mock.on(PutObjectTaggingCommand).resolves({});
 
-    await expect(service().verifyUploadedObject(file())).resolves.toBeUndefined();
+    await expect(service().verifyUploadedObject(file())).resolves.toEqual({ versionId: 'v1', fileType: PDF });
 
     expect(s3Mock.commandCalls(DeleteObjectCommand)).toHaveLength(0);
     const tagging = s3Mock.commandCalls(PutObjectTaggingCommand)[0].args[0].input;
     expect(tagging.Tagging?.TagSet).toEqual([{ Key: 'upload', Value: 'verified' }]);
     expect(tagging.VersionId).toBe('v1');
     expect(s3Mock.commandCalls(GetObjectCommand)[0].args[0].input.Range).toBe('bytes=0-4095');
+  });
+
+  it('returns the version and the CSV type for a text file declared as application/vnd.ms-excel', async () => {
+    s3Mock.on(HeadObjectCommand).resolves(head({ ContentType: 'application/vnd.ms-excel', VersionId: 'v7' }));
+    s3Mock.on(GetObjectCommand).resolves({ Body: body(Uint8Array.from(Buffer.from('a,b\n1,2'))) } as never);
+    s3Mock.on(PutObjectTaggingCommand).resolves({});
+
+    const result = await service().verifyUploadedObject(
+      file({ fileType: 'application/vnd.ms-excel', s3Key: 'sessions/s/files/f/upload.xls' })
+    );
+    expect(result).toEqual({ versionId: 'v7', fileType: 'text/csv' });
+    expect(s3Mock.commandCalls(DeleteObjectCommand)).toHaveLength(0);
+  });
+
+  it('reads the object with the pinned version id', async () => {
+    s3Mock.on(GetObjectCommand).resolves({
+      Body: (async function* () {
+        yield Uint8Array.from(Buffer.from('hello'));
+      })(),
+    } as never);
+
+    const data = await service().downloadFile('some/key', 'v9');
+    expect(data.toString()).toBe('hello');
+    expect(s3Mock.commandCalls(GetObjectCommand)[0].args[0].input).toMatchObject({ Key: 'some/key', VersionId: 'v9' });
+  });
+
+  it('tags the verified version, not the latest one', async () => {
+    s3Mock.on(HeadObjectCommand).resolves(head({ VersionId: 'v3' }));
+    s3Mock.on(GetObjectCommand).resolves({ Body: body(pdfBytes()) } as never);
+    s3Mock.on(PutObjectTaggingCommand).resolves({});
+    await service().verifyUploadedObject(file());
+    expect(s3Mock.commandCalls(PutObjectTaggingCommand)[0].args[0].input.VersionId).toBe('v3');
   });
 
   it.each([

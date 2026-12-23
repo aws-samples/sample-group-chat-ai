@@ -161,8 +161,9 @@ export function createFileRoutes(sessionService: SessionService) {
 
         // Re-check size, type and leading bytes of what was actually uploaded.
         // A mismatch deletes the object and fails the request.
+        let verified: { versionId: string | undefined; fileType: string };
         try {
-          await fileStorageService.verifyUploadedObject(fileMetadata);
+          verified = await fileStorageService.verifyUploadedObject(fileMetadata);
         } catch (verifyError) {
           if (verifyError instanceof ValidationException) {
             await fileStorageService.updateFileStatus(
@@ -183,14 +184,17 @@ export function createFileRoutes(sessionService: SessionService) {
         );
 
         try {
-          // Download file from S3
-          const fileBuffer = await fileStorageService.downloadFile(fileMetadata.s3Key);
+          // Download exactly the version that was verified
+          const fileBuffer = await fileStorageService.downloadFile(
+            fileMetadata.s3Key,
+            verified.versionId
+          );
 
           // Process file
           const processedResult = await fileProcessingService.processFile(
             fileBuffer,
             fileMetadata.fileName,
-            fileMetadata.fileType
+            verified.fileType
           );
 
           // Update file metadata with processed results

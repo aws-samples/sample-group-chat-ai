@@ -46,7 +46,7 @@ describe('file bucket lifecycle', () => {
       p.Properties.PolicyDocument.Statement.flatMap((st: any) => [].concat(st.Action))
     );
     expect(actions).toEqual(
-      expect.arrayContaining(['s3:PutObjectTagging', 's3:DeleteObjectVersion', 's3:GetObjectVersion'])
+      expect.arrayContaining(['s3:PutObjectTagging', 's3:PutObjectVersionTagging', 's3:DeleteObjectVersion', 's3:GetObjectVersion'])
     );
   });
 });

@@ -33,10 +33,22 @@ const PDF_SIGNATURE = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
 const startsWith = (bytes: Uint8Array, signature: number[]): boolean =>
   signature.every((byte, i) => bytes[i] === byte);
 
+const isPlainText = (bytes: Uint8Array): boolean =>
+  !bytes.includes(0) &&
+  !startsWith(bytes, PDF_SIGNATURE) &&
+  !startsWith(bytes, ZIP_SIGNATURE) &&
+  !startsWith(bytes, OLE_SIGNATURE) &&
+  !(bytes[0] === 0x4d && bytes[1] === 0x5a) && // MZ (Windows executable)
+  !startsWith(bytes, [0x7f, 0x45, 0x4c, 0x46]); // ELF
+
+const XLS_TYPE = 'application/vnd.ms-excel';
+
 /**
  * Check the leading bytes of an uploaded object against the declared type.
  * Binary formats must carry their signature. Text formats must contain no NUL
- * byte and must not look like a binary container.
+ * byte and must not look like a binary container. Browsers on Windows send
+ * `application/vnd.ms-excel` for plain CSV files, so that type accepts either
+ * the OLE signature or text.
  */
 export function matchesDeclaredType(bytes: Uint8Array, mimeType: string): boolean {
   switch (mimeType) {
@@ -46,21 +58,20 @@ export function matchesDeclaredType(bytes: Uint8Array, mimeType: string): boolea
     case 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':
       return startsWith(bytes, ZIP_SIGNATURE);
     case 'application/msword':
-    case 'application/vnd.ms-excel':
       return startsWith(bytes, OLE_SIGNATURE);
+    case XLS_TYPE:
+      return startsWith(bytes, OLE_SIGNATURE) || isPlainText(bytes);
     case 'text/csv':
     case 'text/plain':
     case 'text/markdown':
     case 'application/json':
-      return (
-        !bytes.includes(0) &&
-        !startsWith(bytes, PDF_SIGNATURE) &&
-        !startsWith(bytes, ZIP_SIGNATURE) &&
-        !startsWith(bytes, OLE_SIGNATURE) &&
-        !(bytes[0] === 0x4d && bytes[1] === 0x5a) && // MZ (Windows executable)
-        !startsWith(bytes, [0x7f, 0x45, 0x4c, 0x46]) // ELF
-      );
+      return isPlainText(bytes);
     default:
       return false;
   }
+}
+
+/** The type to process the file as: a text file sent as `application/vnd.ms-excel` is a CSV. */
+export function effectiveFileType(bytes: Uint8Array, mimeType: string): string {
+  return mimeType === XLS_TYPE && !startsWith(bytes, OLE_SIGNATURE) ? 'text/csv' : mimeType;
 }

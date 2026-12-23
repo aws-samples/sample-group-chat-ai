@@ -135,6 +135,9 @@ When `AUTH_DISABLED=true` (local development only) the owner is the `x-dev-user-
 ### Environment Variables
 See `.env.example` for all available configuration options.
 
+### Troubleshooting
+The error handler logs only the error class, HTTP method and path (no message, stack, body or query string), because those can contain conversation text or tokens. To debug a 500, find the matching `Error occurred` line, then look at the log lines the controller or service wrote for the same route. Other settings: `AUTH_DISABLED=true` needs a loopback `HOST`, `CORS_ORIGIN` lists the allowed browser origins, and API docs need a loopback `HOST` or `ENABLE_API_DOCS=true`.
+
 ### Test Configuration
 Jest configuration is in `jest.config.js`. Key settings:
 - TypeScript support via ts-jest

@@ -3,6 +3,7 @@
 
 import { Request, Response, NextFunction } from 'express';
 import { createLogger } from '../config/logger';
+import { pathOnly } from '../config/security';
 
 const logger = createLogger();
 
@@ -11,13 +12,12 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
   const requestId = Math.random().toString(36).substring(7);
 
   // Capture original URL before routing modifies it
-  const originalPath = req.originalUrl || req.url;
+  const originalPath = pathOnly(req.originalUrl || req.url);
 
   const requestLog = `📥 [${requestId}] ${req.method} ${originalPath}`;
   logger.debug(requestLog, {
     method: req.method,
     url: originalPath,
-    query: req.query,
     headers: {
       'user-agent': req.get('User-Agent'),
       'authorization': req.get('Authorization') ? '[PRESENT]' : '[NOT_SET]'
@@ -33,10 +33,6 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
     // Log with winston
     const level = res.statusCode >= 400 ? 'warn' : 'info';
     logger[level](responseLog);
-
-    // ALSO direct console log for development
-    // eslint-disable-next-line no-console
-    console.log(`🔧 ${responseLog}`);
 
     return originalEnd.apply(this, args as Parameters<typeof originalEnd>);
   };

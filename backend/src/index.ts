@@ -12,6 +12,7 @@ import { createLogger } from './config/logger';
 import { errorHandler } from './middleware/errorHandler';
 import { requestLogger } from './middleware/requestLogger';
 import { TRUST_PROXY_HOPS } from './config/trustProxy';
+import { assertAuthConfig, buildCorsOptions, shouldServeApiDocs } from './config/security';
 import { healthRoutes } from './controllers/healthController';
 import { mountApiRoutes } from './routes';
 import { WebSocketServer } from './websocket/WebSocketServer';
@@ -29,6 +30,9 @@ const PORT = Number(process.env.PORT) || 3000;
 // group (ALB-only ingress) is the network boundary.
 const HOST = process.env.HOST || '127.0.0.1';
 
+// Refuse to start with authentication disabled unless bound to loopback.
+assertAuthConfig();
+
 // Behind CloudFront -> ALB there are two trusted proxy hops in front of the
 // app. Set a bounded hop count (NOT `true`) so Express derives the real client
 // IP from X-Forwarded-For for the rate limiter, without letting a client spoof
@@ -37,11 +41,8 @@ app.set('trust proxy', TRUST_PROXY_HOPS);
 
 // Security middleware
 app.use(helmet());
-app.use(
-  cors({
-    credentials: true,
-  })
-);
+// Cross-origin browser access only from the origins listed in CORS_ORIGIN.
+app.use(cors(buildCorsOptions()));
 
 // Body parsing middleware
 app.use(express.json({ limit: '10mb' }));
@@ -50,15 +51,7 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // Compression middleware
 app.use(compression());
 
-// Request logging - add direct console debug
-console.log('🔧 Registering request logger middleware...');
 app.use(requestLogger);
-
-// Add a catch-all middleware to see if ANY requests reach the server
-app.use((req, res, next) => {
-  console.log(`🔧 CATCH-ALL: ${req.method} ${req.originalUrl} - Middleware chain reached`);
-  next();
-});
 
 // Create shared service instances
 const userSessionStorage = new UserSessionStorage();
@@ -71,11 +64,15 @@ const swaggerOptions = {
   }
 };
 
-app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, swaggerOptions));
-app.get('/api/openapi.json', (req, res) => {
-  res.setHeader('Content-Type', 'application/json');
-  res.send(swaggerSpec);
-});
+// The API schema is unauthenticated, so serve it only on a loopback bind or
+// when ENABLE_API_DOCS=true is set.
+if (shouldServeApiDocs()) {
+  app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, swaggerOptions));
+  app.get('/api/openapi.json', (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.send(swaggerSpec);
+  });
+}
 
 
 // /health stays public for load-balancer and container health checks.

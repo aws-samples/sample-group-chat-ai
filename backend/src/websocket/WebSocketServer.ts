@@ -94,7 +94,6 @@ export class WebSocketServer {
 
     if (!sessionId) {
       logger.warn('WebSocket connection rejected - no session ID', {
-        url: info.req.url,
         pathname: url.pathname,
         origin: info.origin,
       });

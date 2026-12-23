@@ -40,4 +40,13 @@ describe('file bucket lifecycle', () => {
     expect(rule.ExpirationInDays).toBe(90);
     expect(rule.TagFilters).toBeUndefined();
   });
+
+  test('task role can tag objects and delete a rejected object version', () => {
+    const actions = Object.values(backend.findResources('AWS::IAM::Policy')).flatMap((p: any) =>
+      p.Properties.PolicyDocument.Statement.flatMap((st: any) => [].concat(st.Action))
+    );
+    expect(actions).toEqual(
+      expect.arrayContaining(['s3:PutObjectTagging', 's3:DeleteObjectVersion', 's3:GetObjectVersion'])
+    );
+  });
 });

@@ -458,8 +458,11 @@ export class GroupChatAIStack extends cdk.Stack {
       effect: iam.Effect.ALLOW,
       actions: [
         's3:GetObject',
+        's3:GetObjectVersion',
         's3:PutObject',
+        's3:PutObjectTagging',
         's3:DeleteObject',
+        's3:DeleteObjectVersion',
         's3:ListBucket',
       ],
       resources: [

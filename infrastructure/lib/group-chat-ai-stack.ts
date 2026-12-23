@@ -197,6 +197,21 @@ export class GroupChatAIStack extends cdk.Stack {
           expiration: cdk.Duration.days(90),
           noncurrentVersionExpiration: cdk.Duration.days(30),
         },
+        {
+          // Uploads that were started but never completed carry the
+          // upload=pending tag (set when the upload URL is signed, replaced
+          // when the backend verifies the file). Remove them after a day.
+          id: 'ExpirePendingUploads',
+          enabled: true,
+          tagFilters: { upload: 'pending' },
+          expiration: cdk.Duration.days(1),
+          noncurrentVersionExpiration: cdk.Duration.days(1),
+        },
+        {
+          id: 'AbortIncompleteMultipartUploads',
+          enabled: true,
+          abortIncompleteMultipartUploadAfter: cdk.Duration.days(1),
+        },
       ],
       enforceSSL: true,
       removalPolicy: environment === 'prod' ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY,

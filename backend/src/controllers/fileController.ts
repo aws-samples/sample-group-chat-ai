@@ -20,6 +20,7 @@ import { ContextManagementService } from '../services/ContextManagementService';
 import { SessionService } from '../services/SessionService';
 import { createSessionOwnerParam } from '../middleware/requireSessionOwner';
 import { asString } from '../utils/requestParams';
+import { MAX_UPLOAD_BYTES } from '../utils/fileUpload';
 
 const logger = createLogger();
 
@@ -56,6 +57,15 @@ export function createFileRoutes(sessionService: SessionService) {
           throw new ResourceNotFoundException('Session not found', 'Session', sessionId);
         }
 
+        if (
+          typeof uploadRequest?.fileName !== 'string' ||
+          typeof uploadRequest.fileType !== 'string' ||
+          !Number.isInteger(uploadRequest.fileSize) ||
+          uploadRequest.fileSize <= 0
+        ) {
+          throw new ValidationException('fileName, fileType and a positive integer fileSize are required');
+        }
+
         // Validate file type
         if (!FileProcessingService.isFileTypeSupported(uploadRequest.fileType)) {
           throw new ValidationException(
@@ -64,8 +74,7 @@ export function createFileRoutes(sessionService: SessionService) {
         }
 
         // Validate file size (25MB limit)
-        const maxFileSize = 25 * 1024 * 1024; // 25MB
-        if (uploadRequest.fileSize > maxFileSize) {
+        if (uploadRequest.fileSize > MAX_UPLOAD_BYTES) {
           throw new ValidationException(
             `File size exceeds limit of 25MB (${uploadRequest.fileSize} bytes)`
           );
@@ -148,6 +157,22 @@ export function createFileRoutes(sessionService: SessionService) {
         const fileExists = await fileStorageService.fileExists(fileMetadata.s3Key);
         if (!fileExists) {
           throw new ResourceNotFoundException('File not found in storage', 'File', fileId);
+        }
+
+        // Re-check size, type and leading bytes of what was actually uploaded.
+        // A mismatch deletes the object and fails the request.
+        try {
+          await fileStorageService.verifyUploadedObject(fileMetadata);
+        } catch (verifyError) {
+          if (verifyError instanceof ValidationException) {
+            await fileStorageService.updateFileStatus(
+              sessionId,
+              fileId,
+              FileProcessingStatus.FAILED,
+              verifyError.message
+            );
+          }
+          throw verifyError;
         }
 
         // Update status to processing

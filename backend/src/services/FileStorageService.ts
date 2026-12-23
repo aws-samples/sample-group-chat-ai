@@ -7,6 +7,7 @@ import {
   GetObjectCommand,
   DeleteObjectCommand,
   HeadObjectCommand,
+  PutObjectTaggingCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import {
@@ -18,11 +19,28 @@ import {
   UpdateItemCommand,
 } from '@aws-sdk/client-dynamodb';
 import { marshall, unmarshall } from '@aws-sdk/util-dynamodb';
-import { FileContext, FileProcessingStatus } from '@group-chat-ai/shared';
+import {
+  FileContext,
+  FileProcessingStatus,
+  ValidationException,
+} from '@group-chat-ai/shared';
+import { FileProcessingService } from './FileProcessingService';
+import {
+  MAX_UPLOAD_BYTES,
+  SIGNATURE_BYTES,
+  effectiveFileType,
+  matchesDeclaredType,
+  sanitizeFileName,
+} from '../utils/fileUpload';
 import { createLogger } from '../config/logger';
 import { v4 as uuidv4 } from 'uuid';
 
 const logger = createLogger();
+
+/** Object tag that marks an upload as pending or verified (see the bucket lifecycle rules). */
+export const UPLOAD_TAG_KEY = 'upload';
+const UPLOAD_PENDING = 'pending';
+const UPLOAD_VERIFIED = 'verified';
 
 export class FileStorageService {
   private s3Client: S3Client;
@@ -44,7 +62,9 @@ export class FileStorageService {
       throw new Error('FILE_METADATA_TABLE environment variable is not set');
     }
 
-    this.s3Client = new S3Client({ region });
+    // WHEN_REQUIRED keeps the SDK from baking a checksum of an empty body into
+    // the presigned URL, which would not match the file the client uploads.
+    this.s3Client = new S3Client({ region, requestChecksumCalculation: 'WHEN_REQUIRED' });
     this.dynamoDbClient = new DynamoDBClient({ region });
 
     logger.info('FileStorageService initialized', {
@@ -54,7 +74,13 @@ export class FileStorageService {
   }
 
   /**
-   * Generate a presigned URL for file upload
+   * Generate a presigned URL for file upload.
+   *
+   * The URL signs the exact Content-Length and Content-Type, so S3 rejects an
+   * upload whose size or type differs from what was validated here. The object
+   * key is generated server side and never contains the client file name. New
+   * objects carry an `upload=pending` tag that a lifecycle rule expires, so
+   * uploads that are never completed do not accumulate.
    */
   async generateUploadUrl(
     sessionId: string,
@@ -69,33 +95,45 @@ export class FileStorageService {
     expiresIn: number;
   }> {
     try {
+      if (!FileProcessingService.isFileTypeSupported(fileType)) {
+        throw new ValidationException(`Unsupported file type: ${fileType}`);
+      }
+      if (!Number.isInteger(fileSize) || fileSize <= 0 || fileSize > MAX_UPLOAD_BYTES) {
+        throw new ValidationException(
+          `File size must be between 1 byte and ${MAX_UPLOAD_BYTES} bytes`
+        );
+      }
+
       const fileId = uuidv4();
-      const s3Key = `sessions/${sessionId}/files/${fileId}/${fileName}`;
+      const displayName = sanitizeFileName(fileName);
+      const s3Key = `sessions/${sessionId}/files/${fileId}/upload${FileProcessingService.getFileExtension(fileType)}`;
 
       logger.info('Generating presigned upload URL', {
         sessionId,
         fileId,
-        fileName,
         fileType,
         fileSize,
       });
 
-      // Create presigned URL for PUT operation
       const putCommand = new PutObjectCommand({
         Bucket: this.bucketName,
         Key: s3Key,
         ContentType: fileType,
+        ContentLength: fileSize,
+        Tagging: `${UPLOAD_TAG_KEY}=${UPLOAD_PENDING}`,
       });
 
       const uploadUrl = await getSignedUrl(this.s3Client, putCommand, {
         expiresIn: this.presignedUrlExpiration,
+        // content-length is signed by default once set; content-type is not.
+        signableHeaders: new Set(['content-type']),
       });
 
       // Store initial file metadata in DynamoDB
       const fileContext: FileContext = {
         fileId,
         sessionId,
-        fileName,
+        fileName: displayName,
         fileType,
         fileSize,
         uploadedAt: Date.now(),
@@ -122,7 +160,6 @@ export class FileStorageService {
     } catch (error) {
       logger.error('Error generating upload URL', {
         sessionId,
-        fileName,
         error: error instanceof Error ? error.message : String(error),
       });
       throw error;
@@ -130,15 +167,74 @@ export class FileStorageService {
   }
 
   /**
+   * Check an uploaded object against what was declared at initiation: stored
+   * size and content type, then the leading bytes against the declared type.
+   * On any mismatch the object version is deleted and a ValidationException is
+   * thrown. On success the pending tag is replaced so the lifecycle rule for
+   * abandoned uploads no longer applies. Returns the verified object version
+   * and the type to process it as; later reads must pin that version so an
+   * overwrite of the key cannot swap the content that was checked.
+   */
+  async verifyUploadedObject(
+    file: FileContext
+  ): Promise<{ versionId: string | undefined; fileType: string }> {
+    const head = await this.s3Client.send(
+      new HeadObjectCommand({ Bucket: this.bucketName, Key: file.s3Key })
+    );
+
+    let reason: string | null = null;
+    let fileType = file.fileType;
+    if (head.ContentLength !== file.fileSize || head.ContentLength! > MAX_UPLOAD_BYTES) {
+      reason = 'Uploaded file size does not match the declared size';
+    } else if (head.ContentType !== file.fileType) {
+      reason = 'Uploaded content type does not match the declared type';
+    } else {
+      const object = await this.s3Client.send(
+        new GetObjectCommand({
+          Bucket: this.bucketName,
+          Key: file.s3Key,
+          VersionId: head.VersionId,
+          Range: `bytes=0-${SIGNATURE_BYTES - 1}`,
+        })
+      );
+      const bytes = object.Body ? await object.Body.transformToByteArray() : new Uint8Array();
+      if (!matchesDeclaredType(bytes, file.fileType)) {
+        reason = 'Uploaded file content does not match the declared type';
+      }
+      fileType = effectiveFileType(bytes, file.fileType);
+    }
+
+    if (reason) {
+      logger.warn('Rejecting uploaded file', { fileId: file.fileId, reason });
+      // Remove this exact version: the bucket is versioned, so a plain delete
+      // would only add a delete marker and keep the rejected bytes.
+      await this.deleteFile(file.s3Key, head.VersionId);
+      throw new ValidationException(reason);
+    }
+
+    await this.s3Client.send(
+      new PutObjectTaggingCommand({
+        Bucket: this.bucketName,
+        Key: file.s3Key,
+        VersionId: head.VersionId,
+        Tagging: { TagSet: [{ Key: UPLOAD_TAG_KEY, Value: UPLOAD_VERIFIED }] },
+      })
+    );
+
+    return { versionId: head.VersionId, fileType };
+  }
+
+  /**
    * Download file from S3
    */
-  async downloadFile(s3Key: string): Promise<Buffer> {
+  async downloadFile(s3Key: string, versionId?: string): Promise<Buffer> {
     try {
-      logger.info('Downloading file from S3', { s3Key });
+      logger.info('Downloading file from S3', { s3Key, versionId });
 
       const command = new GetObjectCommand({
         Bucket: this.bucketName,
         Key: s3Key,
+        VersionId: versionId,
       });
 
       const response = await this.s3Client.send(command);
@@ -192,13 +288,14 @@ export class FileStorageService {
   /**
    * Delete file from S3
    */
-  async deleteFile(s3Key: string): Promise<void> {
+  async deleteFile(s3Key: string, versionId?: string): Promise<void> {
     try {
       logger.info('Deleting file from S3', { s3Key });
 
       const command = new DeleteObjectCommand({
         Bucket: this.bucketName,
         Key: s3Key,
+        VersionId: versionId,
       });
 
       await this.s3Client.send(command);

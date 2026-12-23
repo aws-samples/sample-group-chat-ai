@@ -197,6 +197,21 @@ export class GroupChatAIStack extends cdk.Stack {
           expiration: cdk.Duration.days(90),
           noncurrentVersionExpiration: cdk.Duration.days(30),
         },
+        {
+          // Uploads that were started but never completed carry the
+          // upload=pending tag (set when the upload URL is signed, replaced
+          // when the backend verifies the file). Remove them after a day.
+          id: 'ExpirePendingUploads',
+          enabled: true,
+          tagFilters: { upload: 'pending' },
+          expiration: cdk.Duration.days(1),
+          noncurrentVersionExpiration: cdk.Duration.days(1),
+        },
+        {
+          id: 'AbortIncompleteMultipartUploads',
+          enabled: true,
+          abortIncompleteMultipartUploadAfter: cdk.Duration.days(1),
+        },
       ],
       enforceSSL: true,
       removalPolicy: environment === 'prod' ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY,
@@ -443,8 +458,12 @@ export class GroupChatAIStack extends cdk.Stack {
       effect: iam.Effect.ALLOW,
       actions: [
         's3:GetObject',
+        's3:GetObjectVersion',
         's3:PutObject',
+        's3:PutObjectTagging',
+        's3:PutObjectVersionTagging',
         's3:DeleteObject',
+        's3:DeleteObjectVersion',
         's3:ListBucket',
       ],
       resources: [

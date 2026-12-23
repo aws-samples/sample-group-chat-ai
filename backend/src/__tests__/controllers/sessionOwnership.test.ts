@@ -4,7 +4,7 @@
 import request from 'supertest';
 import express, { Router } from 'express';
 import rateLimit from 'express-rate-limit';
-import { Session, SessionStatus } from '@group-chat-ai/shared';
+import { Session, SessionStatus, ValidationException, FileProcessingStatus } from '@group-chat-ai/shared';
 
 // Heavy collaborators are replaced so the tests can prove they are never
 // reached for a caller who does not own the session.
@@ -12,6 +12,7 @@ const mockStorage = {
   generateUploadUrl: jest.fn(),
   getFileMetadata: jest.fn(),
   fileExists: jest.fn(),
+  verifyUploadedObject: jest.fn(),
   updateFileStatus: jest.fn(),
   downloadFile: jest.fn(),
   saveFileMetadata: jest.fn(),
@@ -195,6 +196,7 @@ describe('session ownership on :sessionId routes', () => {
     mockStorage.generateUploadUrl.mockResolvedValue({ fileId: 'f1', uploadUrl: 'u', expiresIn: 1, s3Key: 'k' });
     mockStorage.getFileMetadata.mockResolvedValue({ s3Key: 'k', fileName: 'a', fileType: 'text/plain', associatedPersonas: [] });
     mockStorage.fileExists.mockResolvedValue(true);
+    mockStorage.verifyUploadedObject.mockResolvedValue({ versionId: 'v1', fileType: 'text/plain' });
     mockStorage.downloadFile.mockResolvedValue(Buffer.from('x'));
     mockProcessing.processFile.mockResolvedValue({ extractedText: 't', chunks: [], tokenCount: 1 });
     mockStorage.listSessionFiles.mockResolvedValue([]);
@@ -276,5 +278,52 @@ describe('session ownership on :sessionId routes', () => {
       return `${c.method} ${template}`;
     });
     expect([...registered].sort()).toEqual([...tested].sort());
+  });
+
+  describe('upload validation', () => {
+    const initiate = (body: unknown) =>
+      request(app).post(`/api/sessions/${SESSION_ID}/files/initiate`).set('x-dev-user-id', OWNER).send(body as object);
+    const complete = () =>
+      request(app).post(`/api/sessions/${SESSION_ID}/files/f1/complete`).set('x-dev-user-id', OWNER);
+
+    it.each([
+      ['a fractional size', { fileName: 'a.txt', fileType: 'text/plain', fileSize: 1.5 }],
+      ['a size sent as a string', { fileName: 'a.txt', fileType: 'text/plain', fileSize: '10' }],
+      ['a zero size', { fileName: 'a.txt', fileType: 'text/plain', fileSize: 0 }],
+      ['a missing size', { fileName: 'a.txt', fileType: 'text/plain' }],
+      ['a missing file name', { fileType: 'text/plain', fileSize: 10 }],
+      ['a size over 25MB', { fileName: 'a.txt', fileType: 'text/plain', fileSize: 25 * 1024 * 1024 + 1 }],
+    ])('rejects initiate with %s and signs nothing', async (_label, body) => {
+      const res = await initiate(body);
+      expect(res.status).toBe(400);
+      expect(mockStorage.generateUploadUrl).not.toHaveBeenCalled();
+    });
+
+    it('accepts a size of exactly 25MB', async () => {
+      const res = await initiate({ fileName: 'a.txt', fileType: 'text/plain', fileSize: 25 * 1024 * 1024 });
+      expect(res.status).toBe(200);
+    });
+
+    it('downloads and processes the verified version with the verified type', async () => {
+      mockStorage.verifyUploadedObject.mockResolvedValueOnce({ versionId: 'v-verified', fileType: 'text/csv' });
+      const res = await complete();
+      expect(res.status).toBe(200);
+      expect(mockStorage.downloadFile).toHaveBeenCalledWith('k', 'v-verified');
+      expect(mockProcessing.processFile).toHaveBeenCalledWith(expect.anything(), 'a', 'text/csv');
+    });
+
+    it('fails complete with 400 and never downloads when the stored object does not match', async () => {
+      mockStorage.verifyUploadedObject.mockRejectedValueOnce(new ValidationException('Uploaded file size does not match the declared size'));
+      const res = await complete();
+      expect(res.status).toBe(400);
+      expect(mockStorage.downloadFile).not.toHaveBeenCalled();
+      expect(mockProcessing.processFile).not.toHaveBeenCalled();
+      expect(mockStorage.updateFileStatus).toHaveBeenCalledWith(
+        SESSION_ID,
+        'f1',
+        FileProcessingStatus.FAILED,
+        'Uploaded file size does not match the declared size'
+      );
+    });
   });
 });

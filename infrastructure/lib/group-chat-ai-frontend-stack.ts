@@ -15,6 +15,7 @@ import path from 'path';
 import fs from 'fs';
 import { execSync } from 'child_process';
 import { CustomDomainConfig } from '../bin/config-loader';
+import { ORIGIN_VERIFY_HEADER, originVerifySecretName, originVerifyValue } from './group-chat-ai-stack';
 
 export interface GroupChatAIFrontendStackProps extends cdk.StackProps {
   environment: string;
@@ -73,11 +74,13 @@ export class GroupChatAIFrontendStack extends cdk.Stack {
     });
 
 
+    // Secret created by the backend stack; the ALB only forwards requests that
+    // carry this value in the x-origin-verify header.
     const apiOrigin = new origins.HttpOrigin(albDnsName, {
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY,
       httpPort: 80,
       customHeaders: {
-        'x-origin-verify': 'group-chat-ai-frontend',
+        [ORIGIN_VERIFY_HEADER]: originVerifyValue(this, originVerifySecretName(environment)),
       },
     });
 

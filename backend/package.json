@@ -44,7 +44,7 @@
     "express-rate-limit": "^8.7.6",
     "fast-xml-parser": "^5.12.1",
     "helmet": "9.0.0",
-    "jimp": "^1.6.1",
+    "jimp": "^2.3.1",
     "joi": "^18.3.2",
     "jszip": "^3.10.1",
     "multer": "^2.5.0",
